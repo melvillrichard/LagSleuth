@@ -268,7 +268,7 @@ func (s *Store) Append(target string, smp Sample) {
 		var err error
 		f, err = os.OpenFile(filepath.Join(targetDir(target), day+".bin"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
-			log.Printf("storage error: %v", err)
+			noteStorageError(target, err)
 			return
 		}
 		s.files[target], s.days[target] = f, day
@@ -279,7 +279,27 @@ func (s *Store) Append(target string, smp Sample) {
 	if smp.Dev {
 		buf[12] = 1
 	}
-	f.Write(buf[:])
+	if _, err := f.Write(buf[:]); err != nil {
+		// don't keep writing into a broken handle: log it and reopen on the next sample
+		noteStorageError(target, err)
+		f.Close()
+		delete(s.files, target)
+	}
+}
+
+var (
+	storageErrMu sync.Mutex
+	storageErrs  = map[string]string{} // target -> last write error, for /api/diag
+)
+
+func noteStorageError(target string, err error) {
+	storageErrMu.Lock()
+	defer storageErrMu.Unlock()
+	msg := time.Now().Format("2006-01-02 15:04:05") + " " + err.Error()
+	if _, seen := storageErrs[target]; !seen {
+		log.Printf("storage error for %s: %v", target, err)
+	}
+	storageErrs[target] = msg
 }
 
 func (s *Store) Close(target string) {
@@ -291,9 +311,9 @@ func (s *Store) Close(target string) {
 	}
 }
 
-// Scan calls fn for every sample of target in [start, end], in time order.
-// Records within a day file are time-ordered, so it binary-searches to the start
-// and only reads the span it needs.
+// Scan calls fn for every sample of target in [start, end], normally in time order.
+// Records within a day file are (almost always) time-ordered, so it binary-searches to the start
+// and only reads the span it needs; see scanFile for clock steps.
 func Scan(target string, start, end float64, fn func(Sample)) {
 	d := time.Unix(int64(start), 0)
 	d = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.Local)
@@ -332,8 +352,13 @@ func scanFile(path string, start, end float64, buf []byte, fn func(Sample)) {
 			hi = mid
 		}
 	}
+	// Records are normally in time order, but not always: if the clock was wrong and then corrected (a VM's
+	// time sync stepping it back), the file holds a stretch of "future" times followed by normal ones. A
+	// record past `end` therefore doesn't stop the scan; only a long run of them does (an hour of pings).
 	const chunk = 4096
+	const pastEndRun = 3600
 	block := make([]byte, chunk*recSize)
+	run := 0
 	for i := lo; i < n; i += chunk {
 		cnt := n - i
 		if cnt > chunk {
@@ -343,9 +368,13 @@ func scanFile(path string, start, end float64, buf []byte, fn func(Sample)) {
 		for j := 0; j+recSize <= got; j += recSize {
 			r := block[j:]
 			ts := math.Float64frombits(binary.LittleEndian.Uint64(r[0:]))
-			if ts > end {
-				return
+			if ts > end || math.IsNaN(ts) {
+				if run++; run >= pastEndRun {
+					return
+				}
+				continue
 			}
+			run = 0
 			if ts < start {
 				continue
 			}
@@ -1435,6 +1464,7 @@ func routes() http.Handler {
 	authRoutes(mux)
 	boardRoutes(mux)
 	brandRoutes(mux)
+	diagRoutes(mux)
 
 	mux.HandleFunc("GET /api/live", func(w http.ResponseWriter, r *http.Request) {
 		n, err := strconv.Atoi(r.URL.Query().Get("n"))

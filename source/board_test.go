@@ -368,3 +368,36 @@ func TestBoardTitleEverywhere(t *testing.T) {
 		t.Errorf("slug %q", fileSlug())
 	}
 }
+
+func TestScanSurvivesClockStepBack(t *testing.T) {
+	dataDir = t.TempDir()
+	store = &Store{files: map[string]*os.File{}, days: map[string]string{}}
+	now := float64(time.Now().Unix())
+	base := now - 1800
+	// normal for 10 min, then the clock runs 20 min ahead for 2 min, then it is stepped back and carries on
+	for i := 0.0; i < 600; i++ {
+		store.Append("x", Sample{TS: base + i, RTT: 1})
+	}
+	for i := 0.0; i < 120; i++ {
+		store.Append("x", Sample{TS: base + 600 + 1200 + i + 600, RTT: 1})
+	}
+	for i := 0.0; i < 900; i++ {
+		store.Append("x", Sample{TS: base + 600 + i, RTT: 1})
+	}
+	store.Close("x")
+	n, last := 0, 0.0
+	Scan("x", now-1800, now, func(s Sample) {
+		if s.TS <= now {
+			n++
+			last = math.Max(last, s.TS)
+		}
+	})
+	if n != 1500 || last != base+1499 {
+		t.Errorf("read %d samples up to %v, want 1500 up to %v", n, last, base+1499)
+	}
+	d := diagTarget("x")
+	f := d["files_newest_first"].([]diagFile)
+	if len(f) == 0 || f[0].OutOfOrder != 1 || f[0].Future != 120 || !f[0].Aligned {
+		t.Errorf("diag: %+v", f)
+	}
+}
