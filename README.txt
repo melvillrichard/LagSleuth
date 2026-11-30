@@ -14,20 +14,40 @@ QUICK START
   To keep it running on a server without anyone logged on, see SERVER INSTALL.
 
 THE BOARD (https://<server>:5055/)
-  One row per target: status, label, IP and group, the latest reply, the
-  average / max / packet loss over the window, and a latency graph.
+  One row per target: status, label, IP and group, the latest reply, its
+  learned normal, the average / max / packet loss over the window, and a
+  latency graph. Green = fine, red = needs attention, at every level: the bar
+  across the top of the page, the "All OK" / "needs attention" badge, each
+  group's dot, each row's edge and its graph line.
   - Window: 5m, 10m, 30m (default), 1h, 3h, 6h or 24h. Remembered per browser;
     #span=3600 in the address picks it for a bookmark or wall screen.
+  - Dark / Light / Auto (follow Windows) with the button in the header,
+    remembered per browser; ?theme=dark in the address forces it. Dark is the
+    default.
+  - LEARNED NORMAL: every target learns its own normal from its last 24 hours
+    (normal_learn_hours), so 30 ms can be fine for one target and a problem
+    for another. The Normal column shows the usual reply time and the level
+    it counts as out of normal ("alert > 25"):
+      out of normal above  p95 x 1.5  or  median + 10 ms, whichever is higher
+    (normal_spread, deviation_min_delta_ms). A LAN host at 0.5 ms is out of
+    normal above ~11 ms; an internet host at 15 ms above ~25 ms. Short stalls
+    don't teach it that stalls are normal; a lasting change (new route) becomes
+    the new normal over some hours. It is re-learned every 10 minutes and
+    needs 30 minutes of history first ("learning" until then). Alert ms in
+    Edit targets sets a fixed limit instead, when it is lower.
   - Anything out of its normal jumps to NEEDS ATTENTION at the top:
       Down       the last 5 pings got no reply
-      Alert      slower than its normal (or than its Alert ms), or 2%+ packet
-                 loss in the last 5 minutes (board_loss_pct)
+      Alert      3 of the last 10 pings out of normal (alert_pings /
+                 alert_of_last), or 2%+ packet loss in the last 5 minutes
+                 (board_loss_pct). One stray slow ping doesn't do it.
       Recovered  was in alert within the last 5 minutes (board_sticky_s), so a
                  flapping target doesn't jump up and down
     Everything else is listed by group, in the order set in Edit targets.
-  - Graph: blue bar = average reply per time slot, pale band = min..max,
-    orange = slower than normal, red = lost pings (a full red column means no
-    replies at all), dashed line = its normal. Hover for the exact values.
+  - Graph: green line = average reply time, turning red wherever it goes above
+    the dashed red alert level. Pale green band = its usual range, grey band =
+    fastest..slowest reply in each moment, red dot = a slow burst hidden in
+    the average, red column = lost pings (solid when nothing came back).
+    Hover for the exact values.
     "Per row" scales each graph to its own target; "Shared" uses one ms scale.
   - Click a row for the detailed dashboard (/investigate): distribution, time
     pattern, incidents across hosts, event logs, report.

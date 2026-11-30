@@ -35,16 +35,17 @@ type boardStats struct {
 
 type boardRow struct {
 	targetInfo
-	Order     int        `json:"order"`
-	Status    string     `json:"status"`
-	Reason    string     `json:"reason,omitempty"`
-	Since     *float64   `json:"since,omitempty"` // start of the current problem
-	LastRTT   *float64   `json:"last_rtt"`
-	LastTS    *float64   `json:"last_ts"`
-	Baseline  *float64   `json:"baseline"`
-	Threshold *float64   `json:"threshold"`
-	Loss5m    float64    `json:"loss_5m"`
-	Stats     boardStats `json:"stats"`
+	Order     int            `json:"order"`
+	Status    string         `json:"status"`
+	Reason    string         `json:"reason,omitempty"`
+	Since     *float64       `json:"since,omitempty"` // start of the current problem
+	LastRTT   *float64       `json:"last_rtt"`
+	LastTS    *float64       `json:"last_ts"`
+	Baseline  *float64       `json:"baseline"`
+	Threshold *float64       `json:"threshold"` // out of normal above this (learned upper, or alert_ms if lower)
+	Normal    *learnedNormal `json:"normal"`    // learned from history; null while still learning
+	Loss5m    float64        `json:"loss_5m"`
+	Stats     boardStats     `json:"stats"`
 	// points: [bucket start ts, min, avg, max, pings, timeouts, deviating]; min/avg/max are null when every
 	// ping in the bucket timed out
 	Points [][7]*float64 `json:"points"`
@@ -78,6 +79,8 @@ func monitorStatus(m *Monitor, now, lossPct, stickyS float64) (status, reason st
 			}
 		}
 	}
+	sustained := m.sustained()
+	lastAlert := m.lastAlertTS
 	m.mu.Unlock()
 	if tot > 0 {
 		loss5m = float64(lost) / float64(tot) * 100
@@ -88,7 +91,6 @@ func monitorStatus(m *Monitor, now, lossPct, stickyS float64) (status, reason st
 	if m.event != nil {
 		evStart = fptr(m.event.StartTS)
 	}
-	lastEnd := m.lastEventEnd
 	eventsMu.Unlock()
 
 	switch {
@@ -96,12 +98,12 @@ func monitorStatus(m *Monitor, now, lossPct, stickyS float64) (status, reason st
 		return stWaiting, "no replies yet", nil, 0
 	case allTO:
 		return stDown, "no reply", downSince, loss5m
-	case evStart != nil:
-		return stAlert, "slower than normal", evStart, loss5m
+	case sustained:
+		return stAlert, "out of normal", evStart, loss5m
 	case lossPct > 0 && loss5m >= lossPct:
 		return stAlert, "packet loss " + strconv.FormatFloat(math.Round(loss5m*10)/10, 'f', -1, 64) + "%", nil, loss5m
-	case lastEnd > 0 && now-lastEnd < stickyS:
-		return stRecovering, "recovered", fptr(lastEnd), loss5m
+	case lastAlert > 0 && now-lastAlert < stickyS:
+		return stRecovering, "recovered", fptr(lastAlert), loss5m
 	}
 	return stOK, "", nil, loss5m
 }
@@ -245,7 +247,10 @@ func boardAPI(span float64, width int) map[string]any {
 				if n := len(m.recent); n > 0 {
 					row.LastRTT, row.LastTS = rttPtr(m.recent[n-1].RTT), fptr(m.recent[n-1].TS)
 				}
-				row.Baseline, row.Threshold = m.baseline, m.threshold
+				row.Baseline, row.Threshold, row.Normal = m.baseline, m.threshold, m.learned
+				if m.alertMs > 0 && (row.Threshold == nil || m.alertMs < *row.Threshold) {
+					row.Threshold = fptr(m.alertMs)
+				}
 				m.mu.Unlock()
 			}
 			row.Points, row.Stats = windowSeries(ti.Target, start, now, size)

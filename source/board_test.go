@@ -198,15 +198,24 @@ func TestParseImport(t *testing.T) {
 }
 
 func TestBoardStatus(t *testing.T) {
+	cfg = defaultConfig()
 	now := float64(time.Now().Unix())
+	const hi = 500.0 // an out-of-normal reply
 	mk := func(rtts ...float64) *Monitor {
 		m := &Monitor{}
 		for i, r := range rtts {
-			m.recent = append(m.recent, Sample{TS: now - float64(len(rtts)-i), RTT: r})
+			m.recent = append(m.recent, Sample{TS: now - float64(len(rtts)-i), RTT: r, Dev: math.IsNaN(r) || r == hi})
 		}
 		return m
 	}
 	nan := math.NaN()
+	ones := func(n int) []float64 {
+		s := make([]float64, n)
+		for i := range s {
+			s[i] = 1
+		}
+		return s
+	}
 	cases := []struct {
 		name string
 		m    *Monitor
@@ -216,24 +225,55 @@ func TestBoardStatus(t *testing.T) {
 		{"ok", mk(1, 1, 1, 1, 1, 1), stOK},
 		{"down", mk(1, nan, nan, nan, nan, nan), stDown},
 		{"4 lost is loss, not down", mk(1, 1, nan, nan, nan, nan, 1), stAlert},
+		{"one spike stays ok", mk(append(ones(60), 1, hi, 1, 1)...), stOK},
+		{"three slow of the last ten", mk(append(ones(60), hi, 1, hi, 1, hi)...), stAlert},
 	}
 	for _, c := range cases {
 		if got, _, _, _ := monitorStatus(c.m, now, 2, 300); got != c.want {
 			t.Errorf("%s: got %s want %s", c.name, got, c.want)
 		}
 	}
-	m := mk(1, 1, 1)
-	m.event = &Event{StartTS: now - 10}
-	if got, _, since, _ := monitorStatus(m, now, 2, 300); got != stAlert || since == nil || *since != now-10 {
-		t.Errorf("open event: %s %v", got, since)
-	}
-	m.event, m.lastEventEnd = nil, now-60
+	m := mk(ones(30)...)
+	m.lastAlertTS = now - 60
 	if got, _, _, _ := monitorStatus(m, now, 2, 300); got != stRecovering {
 		t.Errorf("recently recovered: %s", got)
 	}
-	m.lastEventEnd = now - 600
+	m.lastAlertTS = now - 600
 	if got, _, _, _ := monitorStatus(m, now, 2, 300); got != stOK {
 		t.Errorf("recovered long ago: %s", got)
+	}
+	// after a restart the history tells when the target was last in alert
+	h := mk(append(append(ones(20), hi, hi, hi), ones(40)...)...)
+	// 3 slow pings at 20-22 keep "3 of the last 10" true until ping 29, as the live check would
+	if got := lastSustained(h.recent); got != h.recent[29].TS {
+		t.Errorf("lastSustained = %v want %v", got, h.recent[29].TS)
+	}
+	if got := lastSustained(mk(append(ones(20), hi)...).recent); got != 0 {
+		t.Errorf("one spike counted as alert: %v", got)
+	}
+}
+
+func TestLearnedNormal(t *testing.T) {
+	// LAN host: mostly 0.5 ms with jitter to 1 ms and rare stalls -> out of normal above ~10 ms
+	lan := map[int]int{5: 3000, 6: 500, 10: 300, 4000: 10}
+	l := learnNormalFrom(lan, 3810, 24, 1.5, 10)
+	if l == nil || l.Median != 0.5 || l.P95 != 1 || l.Upper != 10.5 {
+		t.Errorf("lan normal %+v", l)
+	}
+	// internet host: 15 ms, p95 22 ms -> out above 33 ms, not 25
+	inet := map[int]int{150: 3000, 170: 500, 220: 300}
+	if l := learnNormalFrom(inet, 3800, 24, 1.5, 10); l == nil || l.Median != 15 || l.Upper != 33 {
+		t.Errorf("internet normal %+v", l)
+	}
+	if learnNormalFrom(lan, 100, 1, 1.5, 10) != nil {
+		t.Error("learned from too little history")
+	}
+	// the learned normal drives deviation detection
+	cfg = defaultConfig()
+	m := &Monitor{learned: learnNormalFrom(inet, 3800, 24, 1.5, 10)}
+	m.updateBaseline()
+	if *m.baseline != 15 || m.isDeviation(30) || !m.isDeviation(34) {
+		t.Errorf("baseline %v threshold %v", *m.baseline, *m.threshold)
 	}
 }
 

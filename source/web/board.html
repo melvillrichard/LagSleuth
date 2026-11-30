@@ -1,28 +1,49 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>LagSleuth Board</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  // theme before first paint: ?theme= wins, then the saved choice, else dark
+  (function () {
+    let t = new URLSearchParams(location.search).get('theme');
+    if (!t) { try { t = localStorage.getItem('lsb.theme'); } catch (e) {} }
+    document.documentElement.dataset.theme = ['dark', 'light', 'auto'].includes(t) ? t : 'dark';
+  })();
+</script>
 <style>
   :root {
     color-scheme: dark;
-    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --hover: #262624;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --hover: #232321;
     --text: #f0efec; --text-2: #c3c2b7; --muted: #898781;
-    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,.10);
-    --bar: #3987e5; --bar-range: rgba(57,135,229,.35);
-    --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
-    --critical-wash: rgba(208,59,59,.10); --serious-wash: rgba(236,131,90,.08);
+    --grid: #2c2c2a; --axis: #383835;
+    --good: #0ca30c; --good-line: #22b822; --good-band: rgba(12,163,12,.13); --good-zone: rgba(12,163,12,.045);
+    --warning: #fab219; --critical: #e5484d; --critical-strong: #d03b3b;
+    --critical-wash: rgba(229,72,77,.13); --critical-col: rgba(229,72,77,.30);
+    --range: rgba(240,239,236,.10); --on-fill: #ffffff;
     --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --page: #f3f2ee; --surface: #fcfcfb; --surface-2: #f0efea; --hover: #f6f5f1;
+    --text: #0b0b0b; --text-2: #52514e; --muted: #6f6e69;
+    --grid: #e6e5df; --axis: #c3c2b7;
+    --good: #0b8a0b; --good-line: #0ca30c; --good-band: rgba(12,163,12,.14); --good-zone: rgba(12,163,12,.05);
+    --warning: #b7790a; --critical: #d03b3b; --critical-strong: #c22f2f;
+    --critical-wash: rgba(208,59,59,.08); --critical-col: rgba(208,59,59,.22);
+    --range: rgba(11,11,11,.08);
+  }
   @media (prefers-color-scheme: light) {
-    :root:not([data-theme="dark"]) {
+    :root[data-theme="auto"] {
       color-scheme: light;
-      --page: #f3f2ee; --surface: #fcfcfb; --surface-2: #f0efea; --hover: #f5f4ef;
+      --page: #f3f2ee; --surface: #fcfcfb; --surface-2: #f0efea; --hover: #f6f5f1;
       --text: #0b0b0b; --text-2: #52514e; --muted: #6f6e69;
-      --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,.10);
-      --bar: #2a78d6; --bar-range: rgba(42,120,214,.30);
-      --critical-wash: rgba(208,59,59,.08); --serious-wash: rgba(236,131,90,.08);
+      --grid: #e6e5df; --axis: #c3c2b7;
+      --good: #0b8a0b; --good-line: #0ca30c; --good-band: rgba(12,163,12,.14); --good-zone: rgba(12,163,12,.05);
+      --warning: #b7790a; --critical: #d03b3b; --critical-strong: #c22f2f;
+      --critical-wash: rgba(208,59,59,.08); --critical-col: rgba(208,59,59,.22);
+      --range: rgba(11,11,11,.08);
     }
   }
   * { box-sizing: border-box; }
@@ -31,11 +52,13 @@
   button, input, select, textarea { font: inherit; color: inherit; }
 
   header { position: sticky; top: 0; z-index: 5; background: var(--page); border-bottom: 1px solid var(--axis);
-    display: flex; align-items: center; gap: 12px 16px; padding: 10px 20px; flex-wrap: wrap; }
+    display: flex; align-items: center; gap: 12px 16px; padding: 10px 20px; flex-wrap: wrap; border-top: 4px solid var(--axis); }
+  header.allok { border-top-color: var(--good); }
+  header.bad { border-top-color: var(--critical); }
   header h1 { font-size: 18px; margin: 0; font-weight: 600; white-space: nowrap; }
   header h1 span { color: var(--muted); font-weight: 400; }
   .spacer { flex: 1; }
-  .summary { display: flex; gap: 8px; flex-wrap: wrap; }
+  .summary { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 6px; overflow: hidden; }
   .seg button { background: transparent; color: var(--text-2); border: 0; padding: 5px 10px; cursor: pointer; }
@@ -44,28 +67,33 @@
   input, select, textarea, .btn { background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 5px 10px; }
   .btn { cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; }
   .btn:hover { background: var(--surface-2); }
-  .btn.primary { border-color: var(--bar); color: var(--text); background: var(--bar-range); }
+  .btn.primary { border-color: var(--good); background: var(--good-band); }
   .btn.danger { color: var(--critical); }
-  .btn:disabled { opacity: .5; cursor: default; }
   #filter { width: 180px; }
 
+  /* overall state: the first thing to read from across the room */
+  .overall { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px; border-radius: 999px; font-weight: 600; font-size: 14px; white-space: nowrap; }
+  .overall.allok { background: var(--good); color: var(--on-fill); }
+  .overall.bad { background: var(--critical-strong); color: var(--on-fill); }
+  .overall.wait { border: 1px solid var(--axis); color: var(--muted); }
+
   .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; padding: 2px 9px; border-radius: 999px;
-    border: 1px solid var(--axis); color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    border: 1px solid var(--axis); color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; background: none; }
   .chip .ic { font-size: 11px; line-height: 1; }
-  .chip.down { color: var(--critical); border-color: var(--critical); }
-  .chip.alert { color: var(--serious); border-color: var(--serious); }
+  .chip.down, .chip.alert { color: var(--on-fill); background: var(--critical-strong); border-color: var(--critical-strong); font-weight: 600; }
   .chip.recovering { color: var(--warning); border-color: var(--warning); }
   .chip.ok { color: var(--good); border-color: var(--good); }
   .chip.waiting { color: var(--muted); }
-  button.chip { background: none; cursor: pointer; }
+  button.chip { cursor: pointer; }
+  .summary .chip.ok, .summary .chip.waiting, .summary .chip.recovering { background: none; }
 
   .banner { margin: 12px 20px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--warning); color: var(--text-2); }
   .banner code { font-family: var(--mono); color: var(--text); }
   main { padding: 8px 20px 40px; }
 
   /* table-like rows; the graph column is the same width in every row so time lines up vertically */
-  .cols { display: grid; grid-template-columns: 128px minmax(150px, 260px) 74px 74px 74px 64px minmax(240px, 1fr); align-items: center; column-gap: 14px; }
-  .axisrow { position: sticky; top: var(--hdr, 54px); z-index: 4; background: var(--page); padding: 6px 12px 4px 14px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--grid); }
+  .cols { display: grid; grid-template-columns: 118px minmax(150px, 250px) 70px 84px 64px 64px 56px minmax(240px, 1fr); align-items: center; column-gap: 14px; }
+  .axisrow { position: sticky; top: var(--hdr, 58px); z-index: 4; background: var(--page); padding: 6px 12px 4px 16px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--grid); }
   .axisrow .num { text-align: right; }
   .axis { position: relative; height: 16px; }
   .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -78,34 +106,44 @@
   .grp.collapsed .caret { transform: rotate(-90deg); }
   .grp.collapsed .rows { display: none; }
   .ghead .gcount { color: var(--muted); font-size: 12.5px; }
+  .ghead .gdot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); }
+  .ghead .gdot.bad { background: var(--critical); }
   #attention .ghead h2 { color: var(--critical); }
+  #attention .rows { border-color: var(--critical); }
   .rows { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; overflow: hidden; }
-  .row { padding: 6px 12px 6px 10px; border-left: 4px solid transparent; cursor: pointer; position: relative; }
+  .row { padding: 7px 12px 7px 10px; border-left: 6px solid var(--good); cursor: pointer; position: relative; }
   .row + .row { border-top: 1px solid var(--grid); }
   .row:hover { background: var(--hover); }
-  .row.down { border-left-color: var(--critical); background: var(--critical-wash); }
-  .row.alert { border-left-color: var(--serious); background: var(--serious-wash); }
+  .row.down, .row.alert { border-left-color: var(--critical); background: var(--critical-wash); }
+  .row.down:hover, .row.alert:hover { background: var(--critical-wash); }
   .row.recovering { border-left-color: var(--warning); }
+  .row.waiting { border-left-color: var(--axis); }
   .row .who { min-width: 0; }
   .row .label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .addr { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .row .num small { color: var(--muted); font-size: 11px; margin-left: 1px; }
-  .row .now { font-size: 17px; font-weight: 600; }
+  .row .now { font-size: 18px; font-weight: 600; }
+  .row .now.hi { color: var(--critical); }
   .row .now.bad { color: var(--critical); font-size: 14px; }
   .row .stat { color: var(--text-2); }
-  .row .since { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
-  .row canvas { width: 100%; height: 46px; display: block; }
+  .row .stat.hi { color: var(--critical); font-weight: 600; }
+  .row .c-norm { line-height: 1.2; }
+  .row .c-norm .lim { display: block; font-size: 11px; color: var(--muted); }
+  .row .c-norm.learning { color: var(--muted); font-size: 12px; }
+  .row .since { display: block; font-size: 11.5px; color: var(--muted); margin-top: 3px; white-space: nowrap; }
+  .row.down .since, .row.alert .since { color: var(--critical); }
+  .row canvas { width: 100%; height: 54px; display: block; }
   .row .gwrap { position: relative; min-width: 0; }
   .empty { padding: 40px; text-align: center; color: var(--muted); }
 
   .tip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-2); border: 1px solid var(--axis);
-    border-radius: 6px; padding: 6px 9px; font-size: 12.5px; display: none; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+    border-radius: 8px; padding: 7px 10px; font-size: 12.5px; display: none; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.30); }
   .tip b { font-weight: 600; }
   .tip .k { color: var(--muted); }
+  .tip .hi { color: var(--critical); font-weight: 600; }
   .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--surface-2); border: 1px solid var(--axis);
     padding: 8px 14px; border-radius: 8px; display: none; z-index: 30; }
-  .stale { color: var(--warning); }
 
   dialog { background: var(--surface); color: var(--text); border: 1px solid var(--axis); border-radius: 12px; padding: 0; max-width: calc(100vw - 32px); }
   dialog::backdrop { background: rgba(0,0,0,.55); }
@@ -123,7 +161,7 @@
   .etab td.ip { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
   .etab .handle { cursor: grab; color: var(--muted); padding: 0 4px; user-select: none; }
   .etab tr.dragging { opacity: .4; }
-  .etab tr.saved td { transition: background .6s; background: rgba(12,163,12,.12); }
+  .etab tr.saved td { transition: background .6s; background: var(--good-band); }
   .escroll { max-height: 48vh; overflow: auto; border: 1px solid var(--grid); border-radius: 8px; }
   .addgrid { display: grid; grid-template-columns: 2fr 2fr 1.4fr 90px auto; gap: 8px; align-items: end; }
   .addgrid label { margin-top: 0; }
@@ -134,14 +172,19 @@
 
   body.kiosk .controls .kh, body.kiosk #banner { display: none !important; }
 
-  @media (max-width: 900px) {
+  @media (max-width: 1100px) {
+    .cols { grid-template-columns: 118px minmax(130px, 220px) 66px 80px 56px minmax(200px, 1fr); }
+    .row .c-avg, .row .c-max, .axisrow .c-avg, .axisrow .c-max { display: none; }
+  }
+  @media (max-width: 760px) {
     header { padding: 10px 16px; }
     main { padding: 8px 16px 40px; }
     .axisrow { display: none; }
     .cols { grid-template-columns: 1fr auto auto; row-gap: 4px; }
-    .row .st { grid-column: 1 / -1; order: -1; }
+    .row .st { grid-column: 1 / -1; order: -1; display: flex; align-items: center; gap: 8px; }
+    .row .st .since { display: inline; margin: 0; }
     .row .who { grid-column: 1; }
-    .row .c-avg, .row .c-max { display: none; }
+    .row .c-loss { display: none; }
     .row .gwrap { grid-column: 1 / -1; }
     #filter { width: 130px; }
     .addgrid { grid-template-columns: 1fr 1fr; }
@@ -162,6 +205,7 @@
       <button data-v="row">Per row</button><button data-v="shared">Shared</button>
     </div>
     <input id="filter" class="kh" type="search" placeholder="Filter (name, IP, group)" aria-label="Filter targets">
+    <button class="btn kh" id="themeBtn" title="Switch between dark, light and your system setting"></button>
     <a class="btn kh" href="/investigate" title="The detailed LagSleuth dashboard: distribution, time pattern, incidents, event logs">Investigate</a>
     <button class="btn kh" id="editBtn" hidden>✎ Edit targets</button>
     <button class="btn kh" id="authBtn">Sign in</button>
@@ -170,7 +214,9 @@
 <div class="banner" id="banner" hidden></div>
 <main>
   <div class="axisrow cols" id="axisrow">
-    <div>Status</div><div>Target</div><div class="num">Now</div><div class="num c-avg">Avg</div><div class="num c-max">Max</div><div class="num">Loss</div>
+    <div>Status</div><div>Target</div><div class="num">Now</div>
+    <div class="num" title="Learned from this target's own history: the usual reply time, and the level above which it counts as out of normal">Normal</div>
+    <div class="num c-avg">Avg</div><div class="num c-max">Max</div><div class="num">Loss</div>
     <div class="axis" id="axis"></div>
   </div>
   <section class="grp" id="attention" hidden>
@@ -200,13 +246,14 @@
       <div><label for="aHost">Host names / IPs (comma separated)</label><input id="aHost" placeholder="e.g. 203.0.113.1" required></div>
       <div><label for="aLabel">Label</label><input id="aLabel" placeholder="e.g. Head office firewall"></div>
       <div><label for="aGroup">Group</label><input id="aGroup" list="groupList" placeholder="e.g. Offices"></div>
-      <div><label for="aAlert" title="Optional: any reply at or above this counts as a problem, whatever is normal for the target">Alert ms</label><input id="aAlert" type="number" min="0" step="1" placeholder="auto"></div>
+      <div><label for="aAlert" title="Optional: any reply at or above this counts as out of normal, whatever the learned normal is">Alert ms</label><input id="aAlert" type="number" min="0" step="1" placeholder="auto"></div>
       <div><button class="btn primary" type="submit">Add</button></div>
     </form>
     <datalist id="groupList"></datalist>
     <div class="err" id="editErr"></div>
     <div class="escroll"><table class="etab" id="etab"></table></div>
-    <div class="hint" style="margin-top:6px">Changes save as you leave each field. Drag ⋮⋮ to reorder (the board keeps this order within each group). "Alert ms" blank = judged against the target's own normal.</div>
+    <div class="hint" style="margin-top:6px">Changes save as you leave each field. Drag ⋮⋮ to reorder (the board keeps this order within each group).
+      "Alert ms" blank = LagSleuth learns each target's normal from its own history; set it only to force a fixed limit.</div>
     <details class="imp">
       <summary>Bulk import (e.g. from PingPlotter)</summary>
       <textarea id="impText" placeholder="One target per line:  host, label, group, alert ms (optional)&#10;203.0.113.1, Core router, Datacentre&#10;198.51.100.7, Branch office firewall, Offices, 50"></textarea>
@@ -245,7 +292,7 @@ async function api(url, opts = {}) {
   if (!r.ok) throw new Error(d.error || r.statusText);
   return d;
 }
-const fmtMs = v => v == null ? '–' : v < 10 ? v.toFixed(1) : Math.round(v).toString();
+const fmtMs = v => v == null ? '–' : v < 10 ? (Math.round(v * 10) / 10).toString() : Math.round(v).toString();
 const fmtPct = v => v == null ? '–' : v === 0 ? '0' : v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : Math.round(v).toString();
 function fmtAgo(s) {
   s = Math.max(0, s);
@@ -257,7 +304,25 @@ function fmtAgo(s) {
 function fmtClock(ts, withSec) {
   return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(withSec ? { second: '2-digit' } : {}) });
 }
-function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+let cssCache = null;
+function css(v) {
+  if (!cssCache) cssCache = getComputedStyle(document.documentElement);
+  return cssCache.getPropertyValue(v).trim();
+}
+
+// ------------------------------------------------------------------ theme
+const THEMES = { dark: '☾ Dark', light: '☀ Light', auto: '◐ Auto' };
+function setTheme(t) {
+  document.documentElement.dataset.theme = t; store.set('theme', t);
+  $('themeBtn').textContent = THEMES[t];
+  cssCache = null; state.rows.forEach(drawRow);
+}
+$('themeBtn').textContent = THEMES[document.documentElement.dataset.theme];
+$('themeBtn').addEventListener('click', () => {
+  const order = ['dark', 'light', 'auto'];
+  setTheme(order[(order.indexOf(document.documentElement.dataset.theme) + 1) % 3]);
+});
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { cssCache = null; state.rows.forEach(drawRow); });
 
 // ------------------------------------------------------------------ controls
 function syncControls() {
@@ -267,7 +332,7 @@ function syncControls() {
 $('span').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   state.span = +b.dataset.s; store.set('span', state.span);
-  history.replaceState(null, '', '#span=' + state.span);
+  history.replaceState(null, '', location.search + '#span=' + state.span);
   syncControls(); refresh(true);
 });
 $('scale').addEventListener('click', e => {
@@ -279,7 +344,7 @@ window.addEventListener('hashchange', () => { const s = +hashParam('span'); if (
 
 // ------------------------------------------------------------------ data
 function graphWidth() {
-  const ax = $('axis'); const w = ax.getBoundingClientRect().width;
+  const w = $('axis').getBoundingClientRect().width;
   if (w > 50) return Math.round(w);
   const any = document.querySelector('.row canvas'); return any ? Math.round(any.getBoundingClientRect().width) : 600;
 }
@@ -288,11 +353,12 @@ async function refresh(now) {
   clearTimeout(state.timer);
   if (!document.hidden || now) {
     try {
-      const d = await api(`/api/board?span=${state.span}&width=${graphWidth()}`);
+      // half-width buckets would be too fine for a smooth line; ~1 point per 2-3 px reads best
+      const d = await api(`/api/board?span=${state.span}&width=${Math.max(60, Math.round(graphWidth() / 2.5))}`);
       state.data = d; state.lastOk = Date.now();
       render();
     } catch (e) {
-      setSummaryStale();
+      renderStale();
     }
   }
   state.timer = setTimeout(refresh, pollEvery());
@@ -317,23 +383,29 @@ async function loadMe() {
 // ------------------------------------------------------------------ render
 function matches(t) {
   if (!state.filter) return true;
-  return [t.target, t.label, t.group, t.status].some(v => (v || '').toLowerCase().includes(state.filter));
+  return [t.target, t.label, t.group].some(v => (v || '').toLowerCase().includes(state.filter));
 }
-function setSummaryStale() {
-  const el = $('summary'); let s = el.querySelector('.stale');
-  if (!s) { s = document.createElement('span'); s.className = 'chip stale'; el.appendChild(s); }
-  s.textContent = '⚠ not updating' + (state.lastOk ? ' since ' + fmtClock(state.lastOk / 1000) : '');
+function renderStale() {
+  $('summary').innerHTML = `<span class="overall bad">⚠ Not updating${state.lastOk ? ' since ' + fmtClock(state.lastOk / 1000) : ''}</span>`;
+  $('hdr').className = 'bad';
 }
 function renderSummary(ts) {
   const n = { down: 0, alert: 0, recovering: 0, ok: 0, waiting: 0 };
   for (const t of ts) n[t.status]++;
-  $('summary').innerHTML = ['down', 'alert', 'recovering', 'ok', 'waiting'].filter(k => n[k] || k === 'ok')
-    .map(k => `<button class="chip ${k}" data-f="${k}" title="Show only ${STATUS[k].text.toLowerCase()} targets"><span class="ic">${STATUS[k].ic}</span>${n[k]} ${STATUS[k].text.toLowerCase()}</button>`).join('');
+  const bad = n.down + n.alert;
+  let html;
+  if (!ts.length) html = '<span class="overall wait">No targets</span>';
+  else if (bad) html = `<span class="overall bad">▲ ${bad} need${bad > 1 ? '' : 's'} attention</span>`;
+  else html = `<span class="overall allok">✔ All ${n.ok + n.recovering} OK</span>`;
+  html += ['down', 'alert', 'recovering', 'ok', 'waiting'].filter(k => n[k])
+    .map(k => `<button class="chip ${k}" data-f="${k}" title="Show only ${STATUS[k].text.toLowerCase()} targets (click again for all)"><span class="ic">${STATUS[k].ic}</span>${n[k]} ${STATUS[k].text.toLowerCase()}</button>`).join('');
+  $('summary').innerHTML = html;
+  $('hdr').className = !ts.length ? '' : bad ? 'bad' : 'allok';
 }
 $('summary').addEventListener('click', e => {
   const b = e.target.closest('[data-f]'); if (!b) return;
-  const f = b.dataset.f === 'ok' && state.filter === 'ok' ? '' : b.dataset.f;
-  state.filter = state.filter === f ? '' : f; $('filter').value = state.filter; render();
+  state.statusFilter = state.statusFilter === b.dataset.f ? null : b.dataset.f;
+  render();
 });
 
 function renderAxis(d) {
@@ -343,14 +415,12 @@ function renderAxis(d) {
   const steps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200];
   const step = steps.find(s => span / s <= Math.max(2, Math.floor(w / 90))) || 86400;
   let html = '';
-  const first = Math.ceil(d.start / step) * step;
-  for (let t = first; t < d.end - step * 0.35; t += step) {
+  for (let t = Math.ceil(d.start / step) * step; t < d.end - step * 0.35; t += step) {
     const x = (t - d.start) / span * w;
     if (x < 24) continue;
     html += `<span style="left:${x}px">${fmtClock(t)}</span>`;
   }
-  html += `<span class="end" style="left:${w}px">now</span>`;
-  ax.innerHTML = html;
+  ax.innerHTML = html + `<span class="end" style="left:${w}px">now</span>`;
 }
 
 function rowEl(t) {
@@ -359,13 +429,12 @@ function rowEl(t) {
     el = document.createElement('div');
     el.className = 'row cols';
     el.innerHTML = `<div class="st"></div><div class="who"><div class="label"></div><div class="addr"></div></div>
-      <div class="num now"></div><div class="num stat c-avg"></div><div class="num stat c-max"></div><div class="num stat c-loss"></div>
+      <div class="num now"></div><div class="num stat c-norm"></div><div class="num stat c-avg"></div><div class="num stat c-max"></div><div class="num stat c-loss"></div>
       <div class="gwrap"><canvas></canvas></div>`;
-    el.dataset.target = t.target;
-    el.addEventListener('click', () => location.href = '/investigate?target=' + encodeURIComponent(t.target));
+    el.addEventListener('click', () => location.href = '/investigate?target=' + encodeURIComponent(el._t.target));
     const cv = el.querySelector('canvas');
     cv.addEventListener('mousemove', e => hover(e, el));
-    cv.addEventListener('mouseleave', () => { $('tip').style.display = 'none'; drawRow(el); });
+    cv.addEventListener('mouseleave', () => { $('tip').style.display = 'none'; el._hi = null; drawRow(el); });
     state.rows.set(t.target, el);
   }
   el._t = t;
@@ -375,20 +444,40 @@ function rowEl(t) {
 function fillRow(el, t, now) {
   el.className = 'row cols ' + t.status;
   const s = STATUS[t.status] || STATUS.waiting;
-  const since = t.since && t.status !== 'ok' ? `<span class="since">${t.status === 'recovering' ? '' : 'for '}${fmtAgo(now - t.since)}${t.status === 'recovering' ? ' ago' : ''}</span>` : '';
-  el.querySelector('.st').innerHTML = `<span class="chip ${t.status}" title="${esc(t.reason || '')}"><span class="ic">${s.ic}</span>${s.text}</span>${since || (t.reason && t.status !== 'ok' ? `<span class="since">${esc(t.reason)}</span>` : '')}`;
+  const bad = t.status === 'down' || t.status === 'alert';
+  let sub = '';
+  if (t.since && t.status !== 'ok') sub = t.status === 'recovering' ? `${fmtAgo(now - t.since)} ago` : `for ${fmtAgo(now - t.since)}`;
+  else if (bad && t.reason) sub = t.reason;
+  el.querySelector('.st').innerHTML = `<span class="chip ${t.status}" title="${esc(t.reason || '')}"><span class="ic">${s.ic}</span>${s.text}</span>${sub ? `<span class="since">${esc(sub)}</span>` : ''}`;
   el.querySelector('.label').textContent = t.label || t.target;
   el.querySelector('.label').title = t.label || t.target;
   el.querySelector('.addr').textContent = t.label ? t.target + (t.group ? ' · ' + t.group : '') : (t.group || '');
   const nowEl = el.querySelector('.now');
   const stale = t.last_ts && now - t.last_ts > 15;
   if (t.status === 'waiting') { nowEl.textContent = '–'; nowEl.className = 'num now'; }
-  else if (t.last_rtt == null || stale) { nowEl.textContent = stale ? 'stale' : 'timeout'; nowEl.className = 'num now bad'; }
-  else { nowEl.innerHTML = `${fmtMs(t.last_rtt)}<small>ms</small>`; nowEl.className = 'num now'; }
+  else if (t.last_rtt == null || stale) { nowEl.textContent = stale ? 'stale' : 'no reply'; nowEl.className = 'num now bad'; }
+  else {
+    nowEl.innerHTML = `${fmtMs(t.last_rtt)}<small>ms</small>`;
+    nowEl.className = 'num now' + (t.threshold != null && t.last_rtt > t.threshold ? ' hi' : '');
+  }
+  const norm = el.querySelector('.c-norm');
+  if (t.normal) {
+    norm.className = 'num stat c-norm';
+    norm.innerHTML = `${fmtMs(t.normal.median)}<small>ms</small><span class="lim">alert &gt; ${fmtMs(t.threshold)}</span>`;
+    norm.title = `Learned from the last ${t.normal.hours} h (${t.normal.samples.toLocaleString()} replies):\nusual ${fmtMs(t.normal.p5)}–${fmtMs(t.normal.p95)} ms, median ${fmtMs(t.normal.median)} ms\nout of normal above ${fmtMs(t.threshold)} ms`;
+  } else {
+    norm.className = 'num stat c-norm learning';
+    norm.innerHTML = t.baseline != null ? `~${fmtMs(t.baseline)}<small>ms</small><span class="lim">learning</span>` : 'learning';
+    norm.title = 'Still learning this target\'s normal (needs 30 minutes of history). Until then it is judged against the last few minutes.';
+  }
+  const hiAvg = t.threshold != null && t.stats.avg != null && t.stats.avg > t.threshold;
+  const hiMax = t.threshold != null && t.stats.max != null && t.stats.max > t.threshold * 2;
+  el.querySelector('.c-avg').className = 'num stat c-avg' + (hiAvg ? ' hi' : '');
   el.querySelector('.c-avg').innerHTML = `${fmtMs(t.stats.avg)}<small>ms</small>`;
+  el.querySelector('.c-max').className = 'num stat c-max' + (hiMax ? ' hi' : '');
   el.querySelector('.c-max').innerHTML = `${fmtMs(t.stats.max)}<small>ms</small>`;
+  el.querySelector('.c-loss').className = 'num stat c-loss' + (t.stats.loss > 0 ? ' hi' : '');
   el.querySelector('.c-loss').innerHTML = `${fmtPct(t.stats.loss)}<small>%</small>`;
-  el.title = `${t.label ? t.label + ' – ' : ''}${t.target}\nbaseline ${fmtMs(t.baseline)} ms · alert above ${fmtMs(t.alert_ms || t.threshold)} ms\n${t.stats.sent} pings in window · p95 ${fmtMs(t.stats.p95)} ms\nClick for the detailed dashboard`;
 }
 
 // FLIP: rows that change place slide there instead of jumping
@@ -407,9 +496,9 @@ function render() {
   const d = state.data; if (!d) return;
   const ts = d.targets;
   renderSummary(ts);
+  for (const b of $('summary').querySelectorAll('[data-f]')) b.style.outline = b.dataset.f === state.statusFilter ? '2px solid var(--text-2)' : '';
   renderAxis(d);
-  const shown = ts.filter(t => matches(t) || (state.filter in RANK && t.status === state.filter));
-  const visible = state.filter in RANK ? ts.filter(t => t.status === state.filter) : shown;
+  const visible = ts.filter(t => matches(t) && (!state.statusFilter || t.status === state.statusFilter));
   const att = visible.filter(t => RANK[t.status] <= RANK.recovering)
     .sort((a, b) => RANK[a.status] - RANK[b.status] || (a.since || 0) - (b.since || 0) || a.order - b.order);
   const attSet = new Set(att.map(t => t.target));
@@ -420,11 +509,10 @@ function render() {
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(t);
   }
-  // groups appear in the order their first target has in the admin's list; "Ungrouped" last
   const gnames = [...groups.keys()].sort((a, b) => (a === 'Ungrouped') - (b === 'Ungrouped') || groups.get(a)[0].order - groups.get(b)[0].order);
 
   if (state.scale === 'shared') {
-    let m = 5; for (const t of visible) m = Math.max(m, yTop(t));
+    let m = 2; for (const t of visible) m = Math.max(m, yTop(t));
     state.sharedMax = niceMax(m);
   }
 
@@ -441,7 +529,7 @@ function render() {
       let sec = secs.get(g);
       if (!sec) {
         sec = document.createElement('section'); sec.className = 'grp'; sec.dataset.g = g;
-        sec.innerHTML = `<div class="ghead"><span class="caret">▾</span><h2></h2><span class="gcount"></span></div><div class="rows"></div>`;
+        sec.innerHTML = `<div class="ghead"><span class="caret">▾</span><span class="gdot"></span><h2></h2><span class="gcount"></span></div><div class="rows"></div>`;
         sec.querySelector('h2').textContent = g;
         sec.querySelector('.ghead').addEventListener('click', () => {
           sec.classList.toggle('collapsed');
@@ -452,6 +540,9 @@ function render() {
       }
       sec.classList.toggle('collapsed', state.collapsed.has(g));
       const list = groups.get(g);
+      // a collapsed group still shows red if anything in it is wrong (those rows are up in Needs attention)
+      const groupBad = ts.some(t => (t.group || 'Ungrouped') === g && (t.status === 'down' || t.status === 'alert'));
+      sec.querySelector('.gdot').className = 'gdot' + (groupBad ? ' bad' : '');
       sec.querySelector('.gcount').textContent = `${list.length} target${list.length > 1 ? 's' : ''}`;
       const rows = sec.querySelector('.rows');
       list.forEach(t => { const el = rowEl(t); fillRow(el, t, d.now); rows.appendChild(el); });
@@ -459,7 +550,6 @@ function render() {
       secs.delete(g);
     });
     secs.forEach(s => s.remove());
-    // rows no longer shown (filtered out or deleted)
     const keep = new Set(visible.map(t => t.target));
     for (const [k, el] of state.rows) if (!keep.has(k)) { el.remove(); if (!ts.some(t => t.target === k)) state.rows.delete(k); }
   });
@@ -473,18 +563,21 @@ function render() {
 
 // ------------------------------------------------------------------ graph
 function niceMax(v) {
-  const steps = [1, 2, 2.5, 5, 10];
   const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const s of steps) if (s * p >= v) return s * p;
+  for (const s of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (s * p >= v * 0.999) return s * p;
   return 10 * p;
 }
-// the per-row scale ignores single huge spikes (they are drawn clipped with a cap) so normal jitter stays readable
+// per-row scale: the alert level sits about two thirds up, so normal jitter is visible and anything out of
+// normal clearly crosses the line; huge spikes are clipped (marked with a red cap) instead of flattening the rest
 function yTop(t) {
-  const thr = t.alert_ms || t.threshold || 0;
-  let v = Math.max(5, thr * 1.15, (t.stats.p95 || 0) * 1.6, (t.baseline || 0) * 3);
-  if (t.stats.max != null) v = Math.min(Math.max(v, t.stats.max), Math.max(v, (t.stats.p95 || 0) * 4, thr * 2));
+  const thr = t.threshold || 0;
+  let v = Math.max(1, thr * 1.5, (t.normal ? t.normal.p95 : 0) * 2);
+  let hiAvg = 0;
+  for (const p of t.points) if (p[2] != null) hiAvg = Math.max(hiAvg, p[2]);
+  if (hiAvg > v) v = Math.min(hiAvg * 1.1, Math.max(v * 4, thr * 6));
   return v;
 }
+
 function drawRow(el) {
   if (!el || !el.isConnected || !state.data) return;
   const t = el._t, d = state.data;
@@ -495,72 +588,149 @@ function drawRow(el) {
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const w = r.width, h = r.height, top = 3, bot = h - 1;
+  const w = r.width, h = r.height, top = 5, bot = h - 2;
   g.clearRect(0, 0, w, h);
   const max = state.scale === 'shared' ? state.sharedMax : niceMax(yTop(t));
   el._max = max;
-  const y = v => bot - Math.min(v, max) / max * (bot - top);
-  const span = d.end - d.start, bw = d.bucket_s / span * w;
+  const y = v => bot - Math.min(Math.max(v, 0), max) / max * (bot - top);
+  const span = d.end - d.start, bs = d.bucket_s;
   const x = ts => (ts - d.start) / span * w;
+  const xc = p => x(p[0] + bs / 2);
+  const thr = t.threshold;
+  const yThr = thr != null ? y(thr) : null;
+  const C = { good: css('--good-line'), band: css('--good-band'), zone: css('--good-zone'), crit: css('--critical'),
+    col: css('--critical-col'), range: css('--range'), grid: css('--grid'), axis: css('--axis'), muted: css('--muted'), surface: css('--surface') };
 
-  // recessive grid: mid line + baseline axis
-  g.fillStyle = css('--grid'); g.fillRect(0, Math.round(y(max / 2)), w, 1);
-  g.fillStyle = css('--axis'); g.fillRect(0, bot, w, 1);
+  // normal zone (0 .. alert level) and the learned usual range
+  if (yThr != null) { g.fillStyle = C.zone; g.fillRect(0, yThr, w, bot - yThr); }
+  if (t.normal) { const a = y(t.normal.p95), b = y(t.normal.p5); g.fillStyle = C.band; g.fillRect(0, a, w, Math.max(1, b - a)); }
+  g.fillStyle = C.axis; g.fillRect(0, bot, w, 1);
 
-  const thr = t.alert_ms || t.threshold;
-  const cBar = css('--bar'), cRange = css('--bar-range'), cSer = css('--serious'), cCrit = css('--critical');
-  const gap = bw >= 5 ? 1 : 0;
+  // lost pings: red columns, solid when nothing came back
   for (const p of t.points) {
-    const [ts, mn, av, mx, n, to, dev] = p;
-    const x0 = x(ts), x1 = x0 + Math.max(1, bw - gap);
-    const bwid = x1 - x0;
-    if (to > 0 && to >= n) {          // every ping lost: full-height red column
-      g.fillStyle = cCrit; g.fillRect(x0, top, bwid, bot - top);
-      continue;
-    }
-    const high = thr != null && (av > thr || (dev > 0 && mx > thr));
-    if (mx > mn && bwid >= 1) {       // min-max range behind the average
-      g.fillStyle = high ? 'rgba(236,131,90,.35)' : cRange;
-      g.fillRect(x0, y(mx), bwid, Math.max(1, y(mn) - y(mx)));
-    }
-    g.fillStyle = high ? cSer : cBar;
-    const ya = y(av);
-    g.fillRect(x0, ya, bwid, bot - ya);
-    if (mx > max) { g.fillStyle = cSer; g.fillRect(x0, top - 2, bwid, 3); }   // clipped spike cap
-    if (to > 0) { g.fillStyle = cCrit; g.fillRect(x0, top - 2, bwid, 4); }    // some pings lost: red tick on top
+    const [, , av, , n, to] = p;
+    if (!to) continue;
+    const x0 = x(p[0]), bw = Math.max(2, bs / span * w);
+    g.globalAlpha = av == null ? 1 : Math.min(1, 0.6 + to / n);
+    g.fillStyle = C.col; g.fillRect(x0, top - 3, bw, bot - top + 3);
+    g.fillStyle = C.crit; g.fillRect(x0, top - 3, bw, 3);
+    g.globalAlpha = 1;
   }
-  // baseline (normal) as a dashed line
-  if (t.baseline != null) {
-    g.strokeStyle = css('--text-2'); g.globalAlpha = .55; g.setLineDash([3, 3]); g.lineWidth = 1;
-    const yb = Math.round(y(t.baseline)) + .5; g.beginPath(); g.moveTo(0, yb); g.lineTo(w, yb); g.stroke();
+
+  // split into runs of consecutive buckets with replies
+  const runs = []; let run = [];
+  for (const p of t.points) {
+    if (p[2] == null) { if (run.length) runs.push(run); run = []; continue; }
+    if (run.length && p[0] - run[run.length - 1][0] > bs * 1.5) { runs.push(run); run = []; }
+    run.push(p);
+  }
+  if (run.length) runs.push(run);
+
+  const linePath = pts => {
+    const path = new Path2D();
+    pts.forEach((p, i) => {
+      const X = xc(p), Y = y(p[2]);
+      if (i === 0) path.moveTo(X, Y);
+      else { const q = pts[i - 1], mx = (xc(q) + X) / 2; path.bezierCurveTo(mx, y(q[2]), mx, Y, X, Y); }   // gentle smoothing
+    });
+    if (pts.length === 1) path.lineTo(xc(pts[0]) + 1.5, y(pts[0][2]));
+    return path;
+  };
+  const rangePath = pts => {
+    const path = new Path2D();
+    pts.forEach((p, i) => i ? path.lineTo(xc(p), y(p[3])) : path.moveTo(xc(p), y(p[3])));
+    for (let i = pts.length - 1; i >= 0; i--) path.lineTo(xc(pts[i]), y(pts[i][1]));
+    path.closePath();
+    return path;
+  };
+  // draws f() twice: green below the alert level, red above it
+  const twoTone = f => {
+    if (yThr == null) { f(C.good); return; }
+    g.save(); g.beginPath(); g.rect(0, yThr, w, h); g.clip(); f(C.good); g.restore();
+    g.save(); g.beginPath(); g.rect(0, 0, w, yThr); g.clip(); f(C.crit); g.restore();
+  };
+
+  for (const pts of runs) {
+    const line = linePath(pts);
+    // min..max band
+    g.fillStyle = C.range; g.fill(rangePath(pts));
+    // soft fill under the line
+    const area = new Path2D(line); area.lineTo(xc(pts[pts.length - 1]), bot); area.lineTo(xc(pts[0]), bot); area.closePath();
+    twoTone(col => {
+      const grad = g.createLinearGradient(0, top, 0, bot);
+      grad.addColorStop(0, col + '55'); grad.addColorStop(1, col + '05');
+      g.fillStyle = grad; g.fill(area);
+    });
+    g.lineWidth = 2; g.lineJoin = 'round'; g.lineCap = 'round';
+    twoTone(col => { g.strokeStyle = col; g.stroke(line); });
+  }
+
+  // spikes hidden inside a slot's average: red dot at the slot's worst reply. A single ping just over the
+  // line is ordinary jitter, so it takes two out-of-normal pings in the slot, or one at twice the alert level.
+  if (thr != null) for (const p of t.points) {
+    const [, , av, mx, , to, dev] = p;
+    if (mx == null || mx <= thr || av > thr) continue;
+    if ((dev || 0) - (to || 0) < 2 && mx < thr * 2) continue;
+    const X = xc(p), Y = y(mx);
+    g.fillStyle = C.crit; g.beginPath(); g.arc(X, Math.max(top, Y), 2.6, 0, Math.PI * 2); g.fill();
+    if (mx > max) { g.fillRect(X - 3, top - 4, 6, 2); }   // clipped: off the top of the scale
+  }
+
+  // alert level
+  if (yThr != null) {
+    g.strokeStyle = C.crit; g.globalAlpha = .55; g.setLineDash([4, 4]); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, Math.round(yThr) + .5); g.lineTo(w, Math.round(yThr) + .5); g.stroke();
     g.setLineDash([]); g.globalAlpha = 1;
   }
-  // scale label
-  g.font = '10.5px "Segoe UI", system-ui, sans-serif'; g.textBaseline = 'top';
-  const lbl = fmtMs(max) + ' ms'; const lw = g.measureText(lbl).width;
-  g.fillStyle = css('--surface'); g.globalAlpha = .8; g.fillRect(2, top, lw + 6, 13); g.globalAlpha = 1;
-  g.fillStyle = css('--muted'); g.fillText(lbl, 5, top + 1);
-  // hover crosshair
-  if (el._hx != null) { g.fillStyle = css('--text-2'); g.fillRect(Math.round(el._hx), 0, 1, h); }
+
+  // latest value dot
+  const last = runs.length ? runs[runs.length - 1].slice(-1)[0] : null;
+  if (last && d.end - (last[0] + bs) < bs * 2) {
+    const bad = thr != null && last[2] > thr;
+    g.fillStyle = C.surface; g.beginPath(); g.arc(xc(last), y(last[2]), 4.5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = bad ? C.crit : C.good; g.beginPath(); g.arc(xc(last), y(last[2]), 3, 0, Math.PI * 2); g.fill();
+  }
+
+  // scale labels (top and alert level), on a chip so they stay readable over the line
+  g.font = '10.5px "Segoe UI", system-ui, sans-serif'; g.textBaseline = 'middle';
+  const label = (txt, Y, col) => {
+    const lw = g.measureText(txt).width;
+    g.fillStyle = C.surface; g.globalAlpha = .85; g.fillRect(w - lw - 8, Y - 7, lw + 6, 14); g.globalAlpha = 1;
+    g.fillStyle = col; g.fillText(txt, w - lw - 5, Y);
+  };
+  label(fmtMs(max) + ' ms', top + 5, C.muted);
+  if (yThr != null && yThr - top > 16 && bot - yThr > 8) label(fmtMs(thr), yThr, C.crit);
+
+  // hover
+  if (el._hi) {
+    const X = xc(el._hi);
+    g.fillStyle = C.muted; g.fillRect(Math.round(X), 0, 1, h);
+    if (el._hi[2] != null) {
+      const bad = thr != null && el._hi[2] > thr;
+      g.fillStyle = C.surface; g.beginPath(); g.arc(X, y(el._hi[2]), 5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = bad ? C.crit : C.good; g.beginPath(); g.arc(X, y(el._hi[2]), 3.5, 0, Math.PI * 2); g.fill();
+    }
+  }
 }
 
 function hover(e, el) {
   const d = state.data, t = el._t; if (!d) return;
   const r = e.target.getBoundingClientRect();
   const ts = d.start + (e.clientX - r.left) / r.width * (d.end - d.start);
-  // nearest bucket within one bucket width
   let best = null, bd = Infinity;
   for (const p of t.points) { const dd = Math.abs(p[0] + d.bucket_s / 2 - ts); if (dd < bd) { bd = dd; best = p; } }
   const tip = $('tip');
-  if (!best || bd > d.bucket_s * 1.5) { tip.style.display = 'none'; el._hx = null; drawRow(el); return; }
-  el._hx = (best[0] + d.bucket_s / 2 - d.start) / (d.end - d.start) * r.width;
-  drawRow(el);
+  if (!best || bd > d.bucket_s * 1.5) { tip.style.display = 'none'; el._hi = null; drawRow(el); return; }
+  el._hi = best; drawRow(el);
   const [b0, mn, av, mx, n, to] = best;
+  const thr = t.threshold;
   const when = d.bucket_s > 1 ? `${fmtClock(b0, true)} – ${fmtClock(b0 + d.bucket_s, true)}` : fmtClock(b0, true);
+  const v = val => thr != null && val > thr ? `<span class="hi">${fmtMs(val)}</span>` : fmtMs(val);
   tip.innerHTML = `<b>${esc(t.label || t.target)}</b> <span class="k">${when}</span><br>` +
-    (av == null ? '<span style="color:var(--critical)">✖ no replies</span>' :
-      `avg <b>${fmtMs(av)} ms</b> <span class="k">· min</span> ${fmtMs(mn)} <span class="k">· max</span> ${fmtMs(mx)}`) +
-    `<br><span class="k">${n} ping${n > 1 ? 's' : ''}${to ? ` · <span style="color:var(--critical)">${to} lost</span>` : ''} · normal ${fmtMs(t.baseline)} ms</span>`;
+    (av == null ? '<span class="hi">✖ no replies</span>' :
+      `avg <b>${v(av)} ms</b> <span class="k">· min</span> ${fmtMs(mn)} <span class="k">· max</span> ${v(mx)}`) +
+    `<br><span class="k">${n} ping${n > 1 ? 's' : ''}</span>${to ? ` · <span class="hi">${to} lost</span>` : ''}` +
+    `<span class="k"> · normal ${fmtMs(t.baseline)} ms, alert &gt; ${fmtMs(thr)}</span>`;
   tip.style.display = 'block';
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   let lx = e.clientX + 14; if (lx + tw > innerWidth - 8) lx = e.clientX - tw - 14;
@@ -573,7 +743,6 @@ window.addEventListener('resize', () => {
   document.documentElement.style.setProperty('--hdr', $('hdr').offsetHeight + 'px');
   clearTimeout(resizeT); resizeT = setTimeout(() => { if (state.data) { renderAxis(state.data); state.rows.forEach(drawRow); } }, 120);
 });
-matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => state.rows.forEach(drawRow));
 
 // ------------------------------------------------------------------ sign in / out
 $('authBtn').addEventListener('click', async () => {
@@ -595,17 +764,17 @@ $('loginForm').addEventListener('submit', async e => {
 });
 
 // ------------------------------------------------------------------ edit targets
-let editList = [];
 $('editBtn').addEventListener('click', openEdit);
 $('editClose').addEventListener('click', () => { $('editDlg').close(); refresh(true); });
 async function openEdit() {
   $('editErr').textContent = '';
   if (!$('editDlg').open) $('editDlg').showModal();
-  try { editList = await api('/api/targets/meta'); } catch (e) { $('editErr').textContent = e.message; return; }
-  const groups = [...new Set(editList.map(t => t.group).filter(Boolean))].sort();
+  let list;
+  try { list = await api('/api/targets/meta'); } catch (e) { $('editErr').textContent = e.message; return; }
+  const groups = [...new Set(list.map(t => t.group).filter(Boolean))].sort();
   $('groupList').innerHTML = groups.map(g => `<option value="${esc(g)}">`).join('');
   $('etab').innerHTML = `<tr><th></th><th>Host / IP</th><th>Label</th><th>Group</th><th style="width:90px">Alert ms</th><th></th></tr>` +
-    editList.map(t => `<tr draggable="true" data-t="${esc(t.target)}">
+    list.map(t => `<tr draggable="true" data-t="${esc(t.target)}">
       <td class="handle" title="Drag to reorder">⋮⋮</td><td class="ip">${esc(t.target)}</td>
       <td><input data-k="label" value="${esc(t.label)}" maxlength="80" aria-label="Label for ${esc(t.target)}"></td>
       <td><input data-k="group" value="${esc(t.group)}" list="groupList" maxlength="60" aria-label="Group for ${esc(t.target)}"></td>

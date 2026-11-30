@@ -62,6 +62,10 @@ type Config struct {
 	TargetMeta       map[string]TargetMeta `json:"target_meta"`        // label / group / alert threshold per target
 	BoardLossPct     float64               `json:"board_loss_pct"`     // loss in the last 5 min that counts as a problem
 	BoardStickyS     float64               `json:"board_sticky_s"`     // a recovered target stays on top this long
+	NormalLearnHours float64               `json:"normal_learn_hours"` // each target's normal is learned from this much history
+	NormalSpread     float64               `json:"normal_spread"`      // out of normal above max(p95 x this, median + deviation_min_delta_ms)
+	AlertPings       int                   `json:"alert_pings"`        // this many out-of-normal pings…
+	AlertOfLast      int                   `json:"alert_of_last"`      // …among the last N turn a row red (a single spike doesn't)
 	Admin            *AdminAccount         `json:"admin,omitempty"`    // salted PBKDF2 hash only, set with -set-admin-password
 	TLS              bool                  `json:"tls"`                // serve HTTPS (self-signed cert unless cert_file/key_file)
 	CertFile         string                `json:"cert_file"`          // PEM certificate (chain), optional
@@ -86,6 +90,7 @@ func defaultConfig() Config {
 		Metrics: true, MetricsIntervalSeconds: 1, MetricsRetentionDays: 7, ProcessIntervalSeconds: 5,
 		Host: "0.0.0.0", Port: 5055, OpenBrowser: true,
 		TargetMeta: map[string]TargetMeta{}, BoardLossPct: 2, BoardStickyS: 300, TLS: true,
+		NormalLearnHours: 24, NormalSpread: 1.5, AlertPings: 3, AlertOfLast: 10,
 	}
 }
 
@@ -366,8 +371,9 @@ type Monitor struct {
 	threshold    *float64
 	event        *Event
 	normalStreak int
-	alertMs      float64 // per-target hard threshold from TargetMeta (0 = off)
-	lastEventEnd float64 // when the last deviation event closed, for the board's "recovering" state
+	alertMs      float64        // per-target hard threshold from TargetMeta (0 = off)
+	learned      *learnedNormal // this target's normal learned from its history (normal.go); nil until enough data
+	lastAlertTS  float64        // last time the board would have shown this target in alert, for "recovered"
 }
 
 var (
@@ -387,6 +393,7 @@ func newMonitor(t string) *Monitor {
 	if len(m.recent) > 600 {
 		m.recent = m.recent[len(m.recent)-600:]
 	}
+	m.lastAlertTS = lastSustained(m.recent)
 	if len(m.base) > cfg.BaselineWindow {
 		m.base = m.base[len(m.base)-cfg.BaselineWindow:]
 	}
@@ -399,7 +406,17 @@ func newMonitor(t string) *Monitor {
 	return m
 }
 
+// updateBaseline sets the normal (baseline) and the out-of-normal threshold. Once enough history exists they
+// come from the learned normal; before that from the median of the last baseline_window replies.
 func (m *Monitor) updateBaseline() {
+	if l := m.learned; l != nil {
+		th := l.Upper
+		if cfg.HighMs > 0 {
+			th = math.Min(th, cfg.HighMs)
+		}
+		m.baseline, m.threshold = fptr(l.Median), fptr(th)
+		return
+	}
 	if len(m.base) < cfg.BaselineMinSamples {
 		m.baseline, m.threshold = nil, nil
 		return
@@ -465,6 +482,9 @@ func (m *Monitor) record(ts, rtt float64) {
 	if len(m.recent) > 600 {
 		m.recent = m.recent[len(m.recent)-600:]
 	}
+	if m.sustained() {
+		m.lastAlertTS = ts
+	}
 	if !math.IsNaN(rtt) {
 		m.base = append(m.base, rtt)
 		if len(m.base) > cfg.BaselineWindow {
@@ -501,7 +521,6 @@ func (m *Monitor) record(ts, rtt float64) {
 		m.normalStreak++
 		if m.normalStreak >= cfg.EventCloseAfter {
 			m.event.EndTS = fptr(m.event.LastTS)
-			m.lastEventEnd = m.event.LastTS
 			m.event, m.normalStreak = nil, 0
 			eventsDirty = true
 		}
@@ -565,6 +584,7 @@ func startMonitor(t string) {
 	m := newMonitor(t)
 	monitors[t] = m
 	go m.run()
+	go m.learn()
 }
 
 func stopMonitor(t string) {
@@ -1594,6 +1614,7 @@ func startServer(noBrowser bool) {
 	go metricsManager()
 	go metricsHousekeeping()
 	go sessionSweeper()
+	go normalLearner()
 
 	scheme := "http"
 	if cfg.TLS {
