@@ -155,8 +155,7 @@ func clearCredsOnExit() {
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-ch
-		clearCreds()
-		os.Exit(0)
+		shutdown() // wipes credentials, saves the deviation list, exits
 	}()
 }
 

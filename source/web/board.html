@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LagSleuth Board</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --hover: #262624;
+    --text: #f0efec; --text-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,.10);
+    --bar: #3987e5; --bar-range: rgba(57,135,229,.35);
+    --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+    --critical-wash: rgba(208,59,59,.10); --serious-wash: rgba(236,131,90,.08);
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --page: #f3f2ee; --surface: #fcfcfb; --surface-2: #f0efea; --hover: #f5f4ef;
+      --text: #0b0b0b; --text-2: #52514e; --muted: #6f6e69;
+      --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,.10);
+      --bar: #2a78d6; --bar-range: rgba(42,120,214,.30);
+      --critical-wash: rgba(208,59,59,.08); --serious-wash: rgba(236,131,90,.08);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { background: var(--page); }
+  body { margin: 0; color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+
+  header { position: sticky; top: 0; z-index: 5; background: var(--page); border-bottom: 1px solid var(--axis);
+    display: flex; align-items: center; gap: 12px 16px; padding: 10px 20px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; white-space: nowrap; }
+  header h1 span { color: var(--muted); font-weight: 400; }
+  .spacer { flex: 1; }
+  .summary { display: flex; gap: 8px; flex-wrap: wrap; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 6px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--text-2); border: 0; padding: 5px 10px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--axis); }
+  .seg button.on { background: var(--surface-2); color: var(--text); font-weight: 600; }
+  input, select, textarea, .btn { background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 5px 10px; }
+  .btn { cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; }
+  .btn:hover { background: var(--surface-2); }
+  .btn.primary { border-color: var(--bar); color: var(--text); background: var(--bar-range); }
+  .btn.danger { color: var(--critical); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  #filter { width: 180px; }
+
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; padding: 2px 9px; border-radius: 999px;
+    border: 1px solid var(--axis); color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .chip .ic { font-size: 11px; line-height: 1; }
+  .chip.down { color: var(--critical); border-color: var(--critical); }
+  .chip.alert { color: var(--serious); border-color: var(--serious); }
+  .chip.recovering { color: var(--warning); border-color: var(--warning); }
+  .chip.ok { color: var(--good); border-color: var(--good); }
+  .chip.waiting { color: var(--muted); }
+  button.chip { background: none; cursor: pointer; }
+
+  .banner { margin: 12px 20px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--warning); color: var(--text-2); }
+  .banner code { font-family: var(--mono); color: var(--text); }
+  main { padding: 8px 20px 40px; }
+
+  /* table-like rows; the graph column is the same width in every row so time lines up vertically */
+  .cols { display: grid; grid-template-columns: 128px minmax(150px, 260px) 74px 74px 74px 64px minmax(240px, 1fr); align-items: center; column-gap: 14px; }
+  .axisrow { position: sticky; top: var(--hdr, 54px); z-index: 4; background: var(--page); padding: 6px 12px 4px 14px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--grid); }
+  .axisrow .num { text-align: right; }
+  .axis { position: relative; height: 16px; }
+  .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .axis span.end { transform: translateX(-100%); }
+
+  section.grp { margin-top: 14px; }
+  .ghead { display: flex; align-items: center; gap: 10px; padding: 6px 4px; cursor: pointer; user-select: none; }
+  .ghead h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .05em; }
+  .ghead .caret { color: var(--muted); width: 12px; transition: transform .15s; }
+  .grp.collapsed .caret { transform: rotate(-90deg); }
+  .grp.collapsed .rows { display: none; }
+  .ghead .gcount { color: var(--muted); font-size: 12.5px; }
+  #attention .ghead h2 { color: var(--critical); }
+  .rows { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; overflow: hidden; }
+  .row { padding: 6px 12px 6px 10px; border-left: 4px solid transparent; cursor: pointer; position: relative; }
+  .row + .row { border-top: 1px solid var(--grid); }
+  .row:hover { background: var(--hover); }
+  .row.down { border-left-color: var(--critical); background: var(--critical-wash); }
+  .row.alert { border-left-color: var(--serious); background: var(--serious-wash); }
+  .row.recovering { border-left-color: var(--warning); }
+  .row .who { min-width: 0; }
+  .row .label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .addr { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .row .num small { color: var(--muted); font-size: 11px; margin-left: 1px; }
+  .row .now { font-size: 17px; font-weight: 600; }
+  .row .now.bad { color: var(--critical); font-size: 14px; }
+  .row .stat { color: var(--text-2); }
+  .row .since { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+  .row canvas { width: 100%; height: 46px; display: block; }
+  .row .gwrap { position: relative; min-width: 0; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+
+  .tip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-2); border: 1px solid var(--axis);
+    border-radius: 6px; padding: 6px 9px; font-size: 12.5px; display: none; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+  .tip b { font-weight: 600; }
+  .tip .k { color: var(--muted); }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--surface-2); border: 1px solid var(--axis);
+    padding: 8px 14px; border-radius: 8px; display: none; z-index: 30; }
+  .stale { color: var(--warning); }
+
+  dialog { background: var(--surface); color: var(--text); border: 1px solid var(--axis); border-radius: 12px; padding: 0; max-width: calc(100vw - 32px); }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  .dlg { padding: 16px 18px; }
+  .dlg h3 { margin: 0 0 12px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .dlg label { display: block; font-size: 12.5px; color: var(--text-2); margin: 10px 0 4px; }
+  .dlg input:not([type=checkbox]) { width: 100%; }
+  .dlg .err { color: var(--critical); font-size: 13px; min-height: 18px; margin-top: 8px; }
+  .dlg .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  #editDlg { width: 1000px; }
+  .etab { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .etab th { text-align: left; color: var(--muted); font-weight: 400; padding: 4px 6px; font-size: 12px; }
+  .etab td { padding: 3px 6px; border-top: 1px solid var(--grid); }
+  .etab td input { width: 100%; padding: 3px 7px; }
+  .etab td.ip { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+  .etab .handle { cursor: grab; color: var(--muted); padding: 0 4px; user-select: none; }
+  .etab tr.dragging { opacity: .4; }
+  .etab tr.saved td { transition: background .6s; background: rgba(12,163,12,.12); }
+  .escroll { max-height: 48vh; overflow: auto; border: 1px solid var(--grid); border-radius: 8px; }
+  .addgrid { display: grid; grid-template-columns: 2fr 2fr 1.4fr 90px auto; gap: 8px; align-items: end; }
+  .addgrid label { margin-top: 0; }
+  details.imp { margin-top: 14px; }
+  details.imp summary { cursor: pointer; color: var(--text-2); }
+  details.imp textarea { width: 100%; height: 130px; font-family: var(--mono); font-size: 12.5px; margin-top: 8px; }
+  .hint { color: var(--muted); font-size: 12px; }
+
+  body.kiosk .controls .kh, body.kiosk #banner { display: none !important; }
+
+  @media (max-width: 900px) {
+    header { padding: 10px 16px; }
+    main { padding: 8px 16px 40px; }
+    .axisrow { display: none; }
+    .cols { grid-template-columns: 1fr auto auto; row-gap: 4px; }
+    .row .st { grid-column: 1 / -1; order: -1; }
+    .row .who { grid-column: 1; }
+    .row .c-avg, .row .c-max { display: none; }
+    .row .gwrap { grid-column: 1 / -1; }
+    #filter { width: 130px; }
+    .addgrid { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<header id="hdr">
+  <h1>LagSleuth <span>board</span></h1>
+  <div class="summary" id="summary"></div>
+  <div class="spacer"></div>
+  <div class="controls">
+    <div class="seg" id="span" role="group" aria-label="Time window">
+      <button data-s="300">5m</button><button data-s="600">10m</button><button data-s="1800">30m</button><button data-s="3600">1h</button>
+      <button data-s="10800">3h</button><button data-s="21600">6h</button><button data-s="86400">24h</button>
+    </div>
+    <div class="seg kh" id="scale" role="group" aria-label="Graph scale" title="Per row: each graph scales to its own target. Shared: every graph uses the same ms scale.">
+      <button data-v="row">Per row</button><button data-v="shared">Shared</button>
+    </div>
+    <input id="filter" class="kh" type="search" placeholder="Filter (name, IP, group)" aria-label="Filter targets">
+    <a class="btn kh" href="/investigate" title="The detailed LagSleuth dashboard: distribution, time pattern, incidents, event logs">Investigate</a>
+    <button class="btn kh" id="editBtn" hidden>✎ Edit targets</button>
+    <button class="btn kh" id="authBtn">Sign in</button>
+  </div>
+</header>
+<div class="banner" id="banner" hidden></div>
+<main>
+  <div class="axisrow cols" id="axisrow">
+    <div>Status</div><div>Target</div><div class="num">Now</div><div class="num c-avg">Avg</div><div class="num c-max">Max</div><div class="num">Loss</div>
+    <div class="axis" id="axis"></div>
+  </div>
+  <section class="grp" id="attention" hidden>
+    <div class="ghead"><span class="caret">▾</span><h2>Needs attention</h2><span class="gcount" id="attCount"></span></div>
+    <div class="rows"></div>
+  </section>
+  <div id="groups"></div>
+  <div class="empty" id="empty" hidden></div>
+</main>
+<div class="tip" id="tip"></div>
+<div class="toast" id="toast"></div>
+
+<dialog id="loginDlg">
+  <form class="dlg" id="loginForm" method="dialog" style="width:320px">
+    <h3>Admin sign in</h3>
+    <label for="lu">User name</label><input id="lu" autocomplete="username" value="admin">
+    <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password">
+    <div class="err" id="loginErr"></div>
+    <div class="actions"><button class="btn" type="button" id="loginCancel">Cancel</button><button class="btn primary" type="submit">Sign in</button></div>
+  </form>
+</dialog>
+
+<dialog id="editDlg">
+  <div class="dlg">
+    <h3>Edit targets <span class="spacer"></span><button class="btn" id="editClose" type="button">Close</button></h3>
+    <form id="addForm" class="addgrid">
+      <div><label for="aHost">Host names / IPs (comma separated)</label><input id="aHost" placeholder="e.g. 203.0.113.1" required></div>
+      <div><label for="aLabel">Label</label><input id="aLabel" placeholder="e.g. Head office firewall"></div>
+      <div><label for="aGroup">Group</label><input id="aGroup" list="groupList" placeholder="e.g. Offices"></div>
+      <div><label for="aAlert" title="Optional: any reply at or above this counts as a problem, whatever is normal for the target">Alert ms</label><input id="aAlert" type="number" min="0" step="1" placeholder="auto"></div>
+      <div><button class="btn primary" type="submit">Add</button></div>
+    </form>
+    <datalist id="groupList"></datalist>
+    <div class="err" id="editErr"></div>
+    <div class="escroll"><table class="etab" id="etab"></table></div>
+    <div class="hint" style="margin-top:6px">Changes save as you leave each field. Drag ⋮⋮ to reorder (the board keeps this order within each group). "Alert ms" blank = judged against the target's own normal.</div>
+    <details class="imp">
+      <summary>Bulk import (e.g. from PingPlotter)</summary>
+      <textarea id="impText" placeholder="One target per line:  host, label, group, alert ms (optional)&#10;203.0.113.1, Core router, Datacentre&#10;198.51.100.7, Branch office firewall, Offices, 50"></textarea>
+      <div class="actions"><button class="btn primary" id="impBtn" type="button">Import</button></div>
+    </details>
+  </div>
+</dialog>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const RANK = { down: 0, alert: 1, recovering: 2, waiting: 3, ok: 4 };
+const STATUS = {
+  down: { ic: '✖', text: 'Down' }, alert: { ic: '▲', text: 'Alert' }, recovering: { ic: '◐', text: 'Recovered' },
+  ok: { ic: '●', text: 'OK' }, waiting: { ic: '○', text: 'Waiting' },
+};
+const params = new URLSearchParams(location.search);
+const store = { get(k, d) { try { return localStorage.getItem('lsb.' + k) ?? d; } catch { return d; } },
+                set(k, v) { try { localStorage.setItem('lsb.' + k, v); } catch {} } };
+const state = {
+  span: +(hashParam('span') || store.get('span', 1800)),
+  scale: store.get('scale', 'row'),
+  filter: '',
+  collapsed: new Set(JSON.parse(store.get('collapsed', '[]'))),
+  data: null, me: { admin: false, can_edit: false, configured: true },
+  lastOk: 0, rows: new Map(), timer: null,
+};
+if (params.get('kiosk') === '1') document.body.classList.add('kiosk');
+
+function hashParam(k) { return new URLSearchParams(location.hash.slice(1)).get(k); }
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2600); }
+async function api(url, opts = {}) {
+  const r = await fetch(url, { ...opts, headers: { 'X-LagSleuth': '1', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
+  let d = {}; try { d = await r.json(); } catch {}
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+const fmtMs = v => v == null ? '–' : v < 10 ? v.toFixed(1) : Math.round(v).toString();
+const fmtPct = v => v == null ? '–' : v === 0 ? '0' : v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : Math.round(v).toString();
+function fmtAgo(s) {
+  s = Math.max(0, s);
+  if (s < 90) return Math.round(s) + 's';
+  if (s < 5400) return Math.round(s / 60) + 'm';
+  if (s < 172800) return (s / 3600).toFixed(s < 36000 ? 1 : 0) + 'h';
+  return Math.round(s / 86400) + 'd';
+}
+function fmtClock(ts, withSec) {
+  return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(withSec ? { second: '2-digit' } : {}) });
+}
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+// ------------------------------------------------------------------ controls
+function syncControls() {
+  for (const b of $('span').children) b.classList.toggle('on', +b.dataset.s === state.span);
+  for (const b of $('scale').children) b.classList.toggle('on', b.dataset.v === state.scale);
+}
+$('span').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.span = +b.dataset.s; store.set('span', state.span);
+  history.replaceState(null, '', '#span=' + state.span);
+  syncControls(); refresh(true);
+});
+$('scale').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.scale = b.dataset.v; store.set('scale', state.scale); syncControls(); render();
+});
+$('filter').addEventListener('input', e => { state.filter = e.target.value.trim().toLowerCase(); render(); });
+window.addEventListener('hashchange', () => { const s = +hashParam('span'); if (s && s !== state.span) { state.span = s; syncControls(); refresh(true); } });
+
+// ------------------------------------------------------------------ data
+function graphWidth() {
+  const ax = $('axis'); const w = ax.getBoundingClientRect().width;
+  if (w > 50) return Math.round(w);
+  const any = document.querySelector('.row canvas'); return any ? Math.round(any.getBoundingClientRect().width) : 600;
+}
+function pollEvery() { return state.span <= 3600 ? 5000 : state.span <= 21600 ? 30000 : 60000; }
+async function refresh(now) {
+  clearTimeout(state.timer);
+  if (!document.hidden || now) {
+    try {
+      const d = await api(`/api/board?span=${state.span}&width=${graphWidth()}`);
+      state.data = d; state.lastOk = Date.now();
+      render();
+    } catch (e) {
+      setSummaryStale();
+    }
+  }
+  state.timer = setTimeout(refresh, pollEvery());
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+
+async function loadMe() {
+  try { state.me = await api('/api/me'); } catch {}
+  const m = state.me;
+  $('authBtn').textContent = m.admin ? `Sign out (${m.user})` : 'Sign in';
+  $('authBtn').hidden = !m.configured;
+  $('editBtn').hidden = !m.can_edit;
+  const b = $('banner');
+  if (!m.configured) {
+    b.hidden = false;
+    b.innerHTML = m.can_edit
+      ? 'No admin password is set: targets can be edited only from this server. Run <code>LagSleuth.exe -set-admin-password</code> to allow editing from other PCs.'
+      : 'Read-only view. No admin password is set yet: an administrator can run <code>LagSleuth.exe -set-admin-password</code> on the server.';
+  } else b.hidden = true;
+}
+
+// ------------------------------------------------------------------ render
+function matches(t) {
+  if (!state.filter) return true;
+  return [t.target, t.label, t.group, t.status].some(v => (v || '').toLowerCase().includes(state.filter));
+}
+function setSummaryStale() {
+  const el = $('summary'); let s = el.querySelector('.stale');
+  if (!s) { s = document.createElement('span'); s.className = 'chip stale'; el.appendChild(s); }
+  s.textContent = '⚠ not updating' + (state.lastOk ? ' since ' + fmtClock(state.lastOk / 1000) : '');
+}
+function renderSummary(ts) {
+  const n = { down: 0, alert: 0, recovering: 0, ok: 0, waiting: 0 };
+  for (const t of ts) n[t.status]++;
+  $('summary').innerHTML = ['down', 'alert', 'recovering', 'ok', 'waiting'].filter(k => n[k] || k === 'ok')
+    .map(k => `<button class="chip ${k}" data-f="${k}" title="Show only ${STATUS[k].text.toLowerCase()} targets"><span class="ic">${STATUS[k].ic}</span>${n[k]} ${STATUS[k].text.toLowerCase()}</button>`).join('');
+}
+$('summary').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]'); if (!b) return;
+  const f = b.dataset.f === 'ok' && state.filter === 'ok' ? '' : b.dataset.f;
+  state.filter = state.filter === f ? '' : f; $('filter').value = state.filter; render();
+});
+
+function renderAxis(d) {
+  const ax = $('axis'); const w = ax.getBoundingClientRect().width;
+  if (!w) return;
+  const span = d.end - d.start;
+  const steps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200];
+  const step = steps.find(s => span / s <= Math.max(2, Math.floor(w / 90))) || 86400;
+  let html = '';
+  const first = Math.ceil(d.start / step) * step;
+  for (let t = first; t < d.end - step * 0.35; t += step) {
+    const x = (t - d.start) / span * w;
+    if (x < 24) continue;
+    html += `<span style="left:${x}px">${fmtClock(t)}</span>`;
+  }
+  html += `<span class="end" style="left:${w}px">now</span>`;
+  ax.innerHTML = html;
+}
+
+function rowEl(t) {
+  let el = state.rows.get(t.target);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'row cols';
+    el.innerHTML = `<div class="st"></div><div class="who"><div class="label"></div><div class="addr"></div></div>
+      <div class="num now"></div><div class="num stat c-avg"></div><div class="num stat c-max"></div><div class="num stat c-loss"></div>
+      <div class="gwrap"><canvas></canvas></div>`;
+    el.dataset.target = t.target;
+    el.addEventListener('click', () => location.href = '/investigate?target=' + encodeURIComponent(t.target));
+    const cv = el.querySelector('canvas');
+    cv.addEventListener('mousemove', e => hover(e, el));
+    cv.addEventListener('mouseleave', () => { $('tip').style.display = 'none'; drawRow(el); });
+    state.rows.set(t.target, el);
+  }
+  el._t = t;
+  return el;
+}
+
+function fillRow(el, t, now) {
+  el.className = 'row cols ' + t.status;
+  const s = STATUS[t.status] || STATUS.waiting;
+  const since = t.since && t.status !== 'ok' ? `<span class="since">${t.status === 'recovering' ? '' : 'for '}${fmtAgo(now - t.since)}${t.status === 'recovering' ? ' ago' : ''}</span>` : '';
+  el.querySelector('.st').innerHTML = `<span class="chip ${t.status}" title="${esc(t.reason || '')}"><span class="ic">${s.ic}</span>${s.text}</span>${since || (t.reason && t.status !== 'ok' ? `<span class="since">${esc(t.reason)}</span>` : '')}`;
+  el.querySelector('.label').textContent = t.label || t.target;
+  el.querySelector('.label').title = t.label || t.target;
+  el.querySelector('.addr').textContent = t.label ? t.target + (t.group ? ' · ' + t.group : '') : (t.group || '');
+  const nowEl = el.querySelector('.now');
+  const stale = t.last_ts && now - t.last_ts > 15;
+  if (t.status === 'waiting') { nowEl.textContent = '–'; nowEl.className = 'num now'; }
+  else if (t.last_rtt == null || stale) { nowEl.textContent = stale ? 'stale' : 'timeout'; nowEl.className = 'num now bad'; }
+  else { nowEl.innerHTML = `${fmtMs(t.last_rtt)}<small>ms</small>`; nowEl.className = 'num now'; }
+  el.querySelector('.c-avg').innerHTML = `${fmtMs(t.stats.avg)}<small>ms</small>`;
+  el.querySelector('.c-max').innerHTML = `${fmtMs(t.stats.max)}<small>ms</small>`;
+  el.querySelector('.c-loss').innerHTML = `${fmtPct(t.stats.loss)}<small>%</small>`;
+  el.title = `${t.label ? t.label + ' – ' : ''}${t.target}\nbaseline ${fmtMs(t.baseline)} ms · alert above ${fmtMs(t.alert_ms || t.threshold)} ms\n${t.stats.sent} pings in window · p95 ${fmtMs(t.stats.p95)} ms\nClick for the detailed dashboard`;
+}
+
+// FLIP: rows that change place slide there instead of jumping
+function flip(mutate) {
+  const before = new Map();
+  for (const [k, el] of state.rows) if (el.isConnected) before.set(k, el.getBoundingClientRect().top);
+  mutate();
+  for (const [k, el] of state.rows) {
+    if (!el.isConnected || !before.has(k)) continue;
+    const dy = before.get(k) - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 2) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  }
+}
+
+function render() {
+  const d = state.data; if (!d) return;
+  const ts = d.targets;
+  renderSummary(ts);
+  renderAxis(d);
+  const shown = ts.filter(t => matches(t) || (state.filter in RANK && t.status === state.filter));
+  const visible = state.filter in RANK ? ts.filter(t => t.status === state.filter) : shown;
+  const att = visible.filter(t => RANK[t.status] <= RANK.recovering)
+    .sort((a, b) => RANK[a.status] - RANK[b.status] || (a.since || 0) - (b.since || 0) || a.order - b.order);
+  const attSet = new Set(att.map(t => t.target));
+  const groups = new Map();
+  for (const t of visible) {
+    if (attSet.has(t.target)) continue;
+    const g = t.group || 'Ungrouped';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(t);
+  }
+  // groups appear in the order their first target has in the admin's list; "Ungrouped" last
+  const gnames = [...groups.keys()].sort((a, b) => (a === 'Ungrouped') - (b === 'Ungrouped') || groups.get(a)[0].order - groups.get(b)[0].order);
+
+  if (state.scale === 'shared') {
+    let m = 5; for (const t of visible) m = Math.max(m, yTop(t));
+    state.sharedMax = niceMax(m);
+  }
+
+  flip(() => {
+    const attSec = $('attention');
+    attSec.hidden = !att.length;
+    $('attCount').textContent = att.length ? `${att.length} target${att.length > 1 ? 's' : ''}` : '';
+    const attRows = attSec.querySelector('.rows');
+    att.forEach(t => { const el = rowEl(t); fillRow(el, t, d.now); attRows.appendChild(el); });
+
+    const host = $('groups');
+    const secs = new Map([...host.children].map(s => [s.dataset.g, s]));
+    gnames.forEach(g => {
+      let sec = secs.get(g);
+      if (!sec) {
+        sec = document.createElement('section'); sec.className = 'grp'; sec.dataset.g = g;
+        sec.innerHTML = `<div class="ghead"><span class="caret">▾</span><h2></h2><span class="gcount"></span></div><div class="rows"></div>`;
+        sec.querySelector('h2').textContent = g;
+        sec.querySelector('.ghead').addEventListener('click', () => {
+          sec.classList.toggle('collapsed');
+          sec.classList.contains('collapsed') ? state.collapsed.add(g) : state.collapsed.delete(g);
+          store.set('collapsed', JSON.stringify([...state.collapsed]));
+          if (!sec.classList.contains('collapsed')) sec.querySelectorAll('.row').forEach(drawRow);
+        });
+      }
+      sec.classList.toggle('collapsed', state.collapsed.has(g));
+      const list = groups.get(g);
+      sec.querySelector('.gcount').textContent = `${list.length} target${list.length > 1 ? 's' : ''}`;
+      const rows = sec.querySelector('.rows');
+      list.forEach(t => { const el = rowEl(t); fillRow(el, t, d.now); rows.appendChild(el); });
+      host.appendChild(sec);
+      secs.delete(g);
+    });
+    secs.forEach(s => s.remove());
+    // rows no longer shown (filtered out or deleted)
+    const keep = new Set(visible.map(t => t.target));
+    for (const [k, el] of state.rows) if (!keep.has(k)) { el.remove(); if (!ts.some(t => t.target === k)) state.rows.delete(k); }
+  });
+  for (const t of visible) drawRow(state.rows.get(t.target));
+
+  const empty = $('empty');
+  empty.hidden = visible.length > 0;
+  if (!ts.length) empty.innerHTML = state.me.can_edit ? 'No targets yet. Use <b>Edit targets</b> to add some.' : 'No targets yet. Sign in as admin to add some.';
+  else if (!visible.length) empty.textContent = 'No targets match the filter.';
+}
+
+// ------------------------------------------------------------------ graph
+function niceMax(v) {
+  const steps = [1, 2, 2.5, 5, 10];
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const s of steps) if (s * p >= v) return s * p;
+  return 10 * p;
+}
+// the per-row scale ignores single huge spikes (they are drawn clipped with a cap) so normal jitter stays readable
+function yTop(t) {
+  const thr = t.alert_ms || t.threshold || 0;
+  let v = Math.max(5, thr * 1.15, (t.stats.p95 || 0) * 1.6, (t.baseline || 0) * 3);
+  if (t.stats.max != null) v = Math.min(Math.max(v, t.stats.max), Math.max(v, (t.stats.p95 || 0) * 4, thr * 2));
+  return v;
+}
+function drawRow(el) {
+  if (!el || !el.isConnected || !state.data) return;
+  const t = el._t, d = state.data;
+  const cv = el.querySelector('canvas');
+  const r = cv.getBoundingClientRect(); if (!r.width) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = r.width, h = r.height, top = 3, bot = h - 1;
+  g.clearRect(0, 0, w, h);
+  const max = state.scale === 'shared' ? state.sharedMax : niceMax(yTop(t));
+  el._max = max;
+  const y = v => bot - Math.min(v, max) / max * (bot - top);
+  const span = d.end - d.start, bw = d.bucket_s / span * w;
+  const x = ts => (ts - d.start) / span * w;
+
+  // recessive grid: mid line + baseline axis
+  g.fillStyle = css('--grid'); g.fillRect(0, Math.round(y(max / 2)), w, 1);
+  g.fillStyle = css('--axis'); g.fillRect(0, bot, w, 1);
+
+  const thr = t.alert_ms || t.threshold;
+  const cBar = css('--bar'), cRange = css('--bar-range'), cSer = css('--serious'), cCrit = css('--critical');
+  const gap = bw >= 5 ? 1 : 0;
+  for (const p of t.points) {
+    const [ts, mn, av, mx, n, to, dev] = p;
+    const x0 = x(ts), x1 = x0 + Math.max(1, bw - gap);
+    const bwid = x1 - x0;
+    if (to > 0 && to >= n) {          // every ping lost: full-height red column
+      g.fillStyle = cCrit; g.fillRect(x0, top, bwid, bot - top);
+      continue;
+    }
+    const high = thr != null && (av > thr || (dev > 0 && mx > thr));
+    if (mx > mn && bwid >= 1) {       // min-max range behind the average
+      g.fillStyle = high ? 'rgba(236,131,90,.35)' : cRange;
+      g.fillRect(x0, y(mx), bwid, Math.max(1, y(mn) - y(mx)));
+    }
+    g.fillStyle = high ? cSer : cBar;
+    const ya = y(av);
+    g.fillRect(x0, ya, bwid, bot - ya);
+    if (mx > max) { g.fillStyle = cSer; g.fillRect(x0, top - 2, bwid, 3); }   // clipped spike cap
+    if (to > 0) { g.fillStyle = cCrit; g.fillRect(x0, top - 2, bwid, 4); }    // some pings lost: red tick on top
+  }
+  // baseline (normal) as a dashed line
+  if (t.baseline != null) {
+    g.strokeStyle = css('--text-2'); g.globalAlpha = .55; g.setLineDash([3, 3]); g.lineWidth = 1;
+    const yb = Math.round(y(t.baseline)) + .5; g.beginPath(); g.moveTo(0, yb); g.lineTo(w, yb); g.stroke();
+    g.setLineDash([]); g.globalAlpha = 1;
+  }
+  // scale label
+  g.font = '10.5px "Segoe UI", system-ui, sans-serif'; g.textBaseline = 'top';
+  const lbl = fmtMs(max) + ' ms'; const lw = g.measureText(lbl).width;
+  g.fillStyle = css('--surface'); g.globalAlpha = .8; g.fillRect(2, top, lw + 6, 13); g.globalAlpha = 1;
+  g.fillStyle = css('--muted'); g.fillText(lbl, 5, top + 1);
+  // hover crosshair
+  if (el._hx != null) { g.fillStyle = css('--text-2'); g.fillRect(Math.round(el._hx), 0, 1, h); }
+}
+
+function hover(e, el) {
+  const d = state.data, t = el._t; if (!d) return;
+  const r = e.target.getBoundingClientRect();
+  const ts = d.start + (e.clientX - r.left) / r.width * (d.end - d.start);
+  // nearest bucket within one bucket width
+  let best = null, bd = Infinity;
+  for (const p of t.points) { const dd = Math.abs(p[0] + d.bucket_s / 2 - ts); if (dd < bd) { bd = dd; best = p; } }
+  const tip = $('tip');
+  if (!best || bd > d.bucket_s * 1.5) { tip.style.display = 'none'; el._hx = null; drawRow(el); return; }
+  el._hx = (best[0] + d.bucket_s / 2 - d.start) / (d.end - d.start) * r.width;
+  drawRow(el);
+  const [b0, mn, av, mx, n, to] = best;
+  const when = d.bucket_s > 1 ? `${fmtClock(b0, true)} – ${fmtClock(b0 + d.bucket_s, true)}` : fmtClock(b0, true);
+  tip.innerHTML = `<b>${esc(t.label || t.target)}</b> <span class="k">${when}</span><br>` +
+    (av == null ? '<span style="color:var(--critical)">✖ no replies</span>' :
+      `avg <b>${fmtMs(av)} ms</b> <span class="k">· min</span> ${fmtMs(mn)} <span class="k">· max</span> ${fmtMs(mx)}`) +
+    `<br><span class="k">${n} ping${n > 1 ? 's' : ''}${to ? ` · <span style="color:var(--critical)">${to} lost</span>` : ''} · normal ${fmtMs(t.baseline)} ms</span>`;
+  tip.style.display = 'block';
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let lx = e.clientX + 14; if (lx + tw > innerWidth - 8) lx = e.clientX - tw - 14;
+  let ly = e.clientY - th - 10; if (ly < 8) ly = e.clientY + 16;
+  tip.style.left = lx + 'px'; tip.style.top = ly + 'px';
+}
+
+let resizeT;
+window.addEventListener('resize', () => {
+  document.documentElement.style.setProperty('--hdr', $('hdr').offsetHeight + 'px');
+  clearTimeout(resizeT); resizeT = setTimeout(() => { if (state.data) { renderAxis(state.data); state.rows.forEach(drawRow); } }, 120);
+});
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => state.rows.forEach(drawRow));
+
+// ------------------------------------------------------------------ sign in / out
+$('authBtn').addEventListener('click', async () => {
+  if (state.me.admin) {
+    await api('/api/logout', { method: 'POST' }).catch(() => {});
+    await loadMe(); toast('Signed out'); return;
+  }
+  $('loginErr').textContent = ''; $('lp').value = '';
+  $('loginDlg').showModal(); $('lp').focus();
+});
+$('loginCancel').addEventListener('click', () => $('loginDlg').close());
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('loginErr').textContent = 'Checking…';
+  try {
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ user: $('lu').value, password: $('lp').value }) });
+    $('lp').value = ''; $('loginDlg').close(); await loadMe(); toast('Signed in – you can now edit targets');
+  } catch (err) { $('loginErr').textContent = err.message; }
+});
+
+// ------------------------------------------------------------------ edit targets
+let editList = [];
+$('editBtn').addEventListener('click', openEdit);
+$('editClose').addEventListener('click', () => { $('editDlg').close(); refresh(true); });
+async function openEdit() {
+  $('editErr').textContent = '';
+  if (!$('editDlg').open) $('editDlg').showModal();
+  try { editList = await api('/api/targets/meta'); } catch (e) { $('editErr').textContent = e.message; return; }
+  const groups = [...new Set(editList.map(t => t.group).filter(Boolean))].sort();
+  $('groupList').innerHTML = groups.map(g => `<option value="${esc(g)}">`).join('');
+  $('etab').innerHTML = `<tr><th></th><th>Host / IP</th><th>Label</th><th>Group</th><th style="width:90px">Alert ms</th><th></th></tr>` +
+    editList.map(t => `<tr draggable="true" data-t="${esc(t.target)}">
+      <td class="handle" title="Drag to reorder">⋮⋮</td><td class="ip">${esc(t.target)}</td>
+      <td><input data-k="label" value="${esc(t.label)}" maxlength="80" aria-label="Label for ${esc(t.target)}"></td>
+      <td><input data-k="group" value="${esc(t.group)}" list="groupList" maxlength="60" aria-label="Group for ${esc(t.target)}"></td>
+      <td><input data-k="alert_ms" type="number" min="0" value="${t.alert_ms || ''}" placeholder="auto" aria-label="Alert ms for ${esc(t.target)}"></td>
+      <td><button class="btn danger" data-del title="Stop monitoring ${esc(t.target)} (its history is kept until it ages out)">Remove</button></td></tr>`).join('');
+}
+function needSignIn(err) {
+  if (/sign in/i.test(err.message)) { $('editDlg').close(); loadMe(); $('authBtn').click(); }
+}
+$('etab').addEventListener('change', async e => {
+  const inp = e.target.closest('input'); if (!inp) return;
+  const tr = inp.closest('tr');
+  const body = { label: tr.querySelector('[data-k=label]').value, group: tr.querySelector('[data-k=group]').value,
+    alert_ms: +tr.querySelector('[data-k=alert_ms]').value || 0 };
+  try {
+    await api('/api/targets/' + encodeURIComponent(tr.dataset.t), { method: 'PUT', body: JSON.stringify(body) });
+    tr.classList.add('saved'); setTimeout(() => tr.classList.remove('saved'), 900);
+    $('editErr').textContent = '';
+  } catch (err) { $('editErr').textContent = err.message; needSignIn(err); }
+});
+$('etab').addEventListener('click', async e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  const tr = b.closest('tr'), t = tr.dataset.t;
+  if (!confirm(`Stop monitoring ${t}?`)) return;
+  try { await api('/api/targets/' + encodeURIComponent(t), { method: 'DELETE' }); tr.remove(); toast('Removed ' + t); }
+  catch (err) { $('editErr').textContent = err.message; needSignIn(err); }
+});
+let dragTr = null;
+$('etab').addEventListener('dragstart', e => {
+  dragTr = e.target.closest('tr[data-t]'); if (!dragTr) return;
+  if (e.target.closest('input')) { e.preventDefault(); return; }
+  dragTr.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move';
+});
+$('etab').addEventListener('dragover', e => {
+  if (!dragTr) return; e.preventDefault();
+  const over = e.target.closest('tr[data-t]'); if (!over || over === dragTr) return;
+  const r = over.getBoundingClientRect();
+  over.parentNode.insertBefore(dragTr, e.clientY < r.top + r.height / 2 ? over : over.nextSibling);
+});
+$('etab').addEventListener('dragend', async () => {
+  if (!dragTr) return; dragTr.classList.remove('dragging'); dragTr = null;
+  const order = [...$('etab').querySelectorAll('tr[data-t]')].map(tr => tr.dataset.t);
+  try { await api('/api/targets/order', { method: 'POST', body: JSON.stringify({ targets: order }) }); toast('Order saved'); }
+  catch (err) { $('editErr').textContent = err.message; needSignIn(err); }
+});
+$('addForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/targets', { method: 'POST', body: JSON.stringify({ target: $('aHost').value, label: $('aLabel').value,
+      group: $('aGroup').value, alert_ms: +$('aAlert').value || 0 }) });
+    toast('Added ' + r.added.join(', ')); $('aHost').value = ''; $('aLabel').value = ''; $('aAlert').value = '';
+    openEdit();
+  } catch (err) { $('editErr').textContent = err.message; needSignIn(err); }
+});
+$('impBtn').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/targets/import', { method: 'POST', body: JSON.stringify({ text: $('impText').value }) });
+    toast(`Imported ${r.count} (${(r.added || []).length} new)`); $('impText').value = ''; openEdit();
+  } catch (err) { $('editErr').textContent = err.message; needSignIn(err); }
+});
+
+// ------------------------------------------------------------------ start
+document.documentElement.style.setProperty('--hdr', $('hdr').offsetHeight + 'px');
+syncControls();
+loadMe().then(() => refresh(true));
+setInterval(loadMe, 60000);
+</script>
+</body>
+</html>

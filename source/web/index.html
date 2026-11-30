@@ -183,11 +183,13 @@
   .glegend .lx { font-size: 12px; font-weight: 700; }
   td.wrap { white-space: normal; min-width: 220px; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  body.ro #addForm, body.ro .tcard .x, body.ro #metInterval { display: none; }
 </style>
 </head>
-<body>
+<body class="ro">
 <header>
   <h1>LagSleuth</h1>
+  <a class="btn" href="/" title="Back to the board: every target, problems on top">← Board</a>
   <form id="addForm" class="controls">
     <input id="newTarget" placeholder="Add hosts / IPs (comma or space separated)" size="38">
     <button class="btn" type="submit">Add</button>
@@ -334,6 +336,23 @@
 <div class="toast" id="toast"></div>
 
 <script>
+// Changes (POST/PUT/DELETE) carry the X-LagSleuth header the server requires; viewers who are not signed in as
+// admin don't see the add / remove controls (the server refuses them anyway).
+{
+  const f = window.fetch.bind(window);
+  window.fetch = (u, o = {}) => (o.method && o.method !== 'GET')
+    ? f(u, { ...o, headers: { 'X-LagSleuth': '1', ...(o.headers || {}) } }) : f(u, o);
+}
+let tmeta = {};
+async function loadAccess() {
+  try {
+    const me = await (await fetch('/api/me')).json();
+    document.body.classList.toggle('ro', !me.can_edit);
+    const list = await (await fetch('/api/targets/meta')).json();
+    tmeta = Object.fromEntries(list.map(t => [t.target, t]));
+  } catch {}
+}
+loadAccess(); setInterval(loadAccess, 60000);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = { text: css('--text'), text2: css('--text-2'), muted: css('--muted'), grid: css('--grid'), axis: css('--axis'),
             surface: css('--surface'), series: css('--series'), serious: css('--serious'), critical: css('--critical') };
@@ -891,6 +910,7 @@ function renderTargets(data) {
     return `<div class="tcard ${n === state.target ? 'sel' : ''}${shown ? '' : ' off'}" data-t="${esc(n)}">
       <button class="x" title="Remove" data-del="${esc(n)}">✕</button>
       <div class="name"><span class="pick${shown ? ' on' : ''}" data-pick="${esc(n)}" role="checkbox" aria-checked="${shown}" title="${shown ? 'Untick to hide this host from the graphs' : 'Tick to show this host on the graphs'} · Ctrl+click to show only this host">${shown ? '✓' : ''}</span>${esc(n)}</div>
+      ${tmeta[n] && (tmeta[n].label || tmeta[n].group) ? `<div class="meta">${esc([tmeta[n].label, tmeta[n].group].filter(Boolean).join(' · '))}</div>` : ''}
       <div class="big">${last}</div>
       <div>${status}</div>
       <div class="meta">normal ${fmt(d.baseline)} ms · loss 5m ${d.loss_5m.toFixed(1)}%</div>

@@ -9,6 +9,10 @@ Built to investigate latency spikes that recur at the top of every hour: several
 VMs on one virtualisation host stall for 10-30 s at :00, while traffic leaving the
 host is unaffected.
 
+Since 1.7 it also replaces PingPlotter as an always-on NOC board (run as a Windows service on a monitoring server):
+`/` is the board (one row per target, problems on top), the original dashboard is
+`/investigate`. Viewing is anonymous; every change needs the admin sign-in.
+
 ## Layout
 - `source/main.go` - config, storage, monitors, deviation/event logic, stats, pattern analysis, HTTP API
 - `source/ping_windows.go` - native ICMP via iphlpapi `IcmpSendEcho`
@@ -17,7 +21,14 @@ host is unaffected.
 - `source/creds.go`, `source/creds_windows.go` - server credentials, memory only: password encrypted with
   CryptProtectMemory, network-only logon token, wevtapi for event logs; one login can be applied to several
   servers or copied from a saved one (`POST /api/credentials` with `hosts` / `from`)
-- `source/web/` - dashboard and report (vanilla JS + bundled Chart.js 4.4.4), embedded at build time
+- `source/targets.go` - target list editing: labels / groups / per-target `alert_ms` (`target_meta` in config), order, bulk import
+- `source/board.go` - `GET /api/board`: per-target status (down / alert / recovering / ok), window stats and bucketed points
+- `source/auth.go` - admin sign-in: PBKDF2 hash in config (`-set-admin-password`), in-memory sessions, `adminGate`
+  wraps the whole mux so every non-GET needs a session (or loopback while no admin exists) plus `X-LagSleuth: 1`
+- `source/tls.go` - HTTPS, self-signed cert generated into the data folder unless `cert_file` / `key_file`
+- `source/service_windows.go` - Windows service via raw advapi32 (`-service`, `-install`, `-uninstall`)
+- `source/web/` - `board.html` (canvas graphs, no Chart.js), dashboard `index.html` and report (vanilla JS + bundled
+  Chart.js 4.4.4), embedded at build time
 
 ## Build and check (run from `source/`, Go 1.22+)
 ```
@@ -46,3 +57,6 @@ Synthetic history for pattern tests: write `data/<host>/YYYY-MM-DD.bin` files di
 - Credentials are never written anywhere (config, data folder, logs, Credential Manager) and never returned by the
   API; the password stays out of Go strings and is wiped after use. The credential endpoints accept only loopback
   requests at localhost with the `X-LagSleuth: 1` header.
+- The admin password is different: only its salted PBKDF2 hash is stored (config.json `admin`). Never log or return it.
+- New state-changing endpoints need nothing extra: `adminGate` covers every non-GET request. Keep reads anonymous.
+- A config.json without a `tls` key stays on HTTP (existing installs); new installs default to HTTPS.

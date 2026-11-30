@@ -1,15 +1,87 @@
-LagSleuth 1.6 - multi-host ping monitor
+LagSleuth 1.7 - multi-host ping monitor
 =======================================
 
 Runs on any Windows 10 / 11 or Windows Server 2016+ machine.
-No install, no Python, no admin rights needed.
+No install, no Python, no admin rights needed (except to install it as a service).
 
 QUICK START
   1. Copy this folder anywhere (desktop, USB stick, a server share copied locally).
   2. Double-click LagSleuth.exe.
-     It opens the dashboard in your browser at http://localhost:5055.
-  3. Add the hosts / IPs to watch. You can paste a list separated by commas or spaces.
+     It opens the board in your browser at https://localhost:5055.
+     The first time, the browser warns about the certificate: see HTTPS below.
+  3. Edit targets > add the hosts / IPs to watch, with a label and a group.
   Keep the black console window open while monitoring. Closing it stops LagSleuth.
+  To keep it running on a server without anyone logged on, see SERVER INSTALL.
+
+THE BOARD (https://<server>:5055/)
+  One row per target: status, label, IP and group, the latest reply, the
+  average / max / packet loss over the window, and a latency graph.
+  - Window: 5m, 10m, 30m (default), 1h, 3h, 6h or 24h. Remembered per browser;
+    #span=3600 in the address picks it for a bookmark or wall screen.
+  - Anything out of its normal jumps to NEEDS ATTENTION at the top:
+      Down       the last 5 pings got no reply
+      Alert      slower than its normal (or than its Alert ms), or 2%+ packet
+                 loss in the last 5 minutes (board_loss_pct)
+      Recovered  was in alert within the last 5 minutes (board_sticky_s), so a
+                 flapping target doesn't jump up and down
+    Everything else is listed by group, in the order set in Edit targets.
+  - Graph: blue bar = average reply per time slot, pale band = min..max,
+    orange = slower than normal, red = lost pings (a full red column means no
+    replies at all), dashed line = its normal. Hover for the exact values.
+    "Per row" scales each graph to its own target; "Shared" uses one ms scale.
+  - Click a row for the detailed dashboard (/investigate): distribution, time
+    pattern, incidents across hosts, event logs, report.
+  - Wall screen: add ?kiosk=1 to hide the controls, e.g.
+    https://<server>:5055/?kiosk=1#span=1800
+  - Anyone who can open the page can view it. Changes need the admin sign-in.
+
+ADMIN PASSWORD
+  Set it on the server (as Administrator if LagSleuth is in a protected folder):
+    LagSleuth.exe -set-admin-password            (user name "admin")
+    LagSleuth.exe -set-admin-password -admin-user netops
+  Only a salted PBKDF2 hash goes into config.json. Run it again to change the
+  password; a running LagSleuth picks the new one up straight away and signs
+  everyone out. Until a password is set, targets can be edited only in a
+  browser on the server itself. 10 wrong passwords from one PC lock it out
+  for 5 minutes. Every change is logged in data\audit.log.
+
+EDIT TARGETS (signed in as admin)
+  Add hosts with a label (e.g. "Head office firewall") and a group
+  (e.g. "Offices"). Edit labels / groups inline, drag rows to reorder, Remove to
+  stop monitoring (history is kept until it ages out).
+  Alert ms (optional): any reply at or above it counts as a problem, whatever
+  the target's normal is. Blank = judged against its own normal.
+  Bulk import, one per line (comma or tab separated):
+    host, label, group, alert ms
+    203.0.113.1, Core router, Datacentre
+    198.51.100.7, Branch office router, Offices, 50
+
+HTTPS
+  New installs serve HTTPS. On first start LagSleuth makes a self-signed
+  certificate for this machine's names and IPs (tls-cert.pem / tls-key.pem in the
+  data folder), so browsers warn once. Either click through, import
+  tls-cert.pem into "Trusted Root Certification Authorities" on the PCs that use
+  the board (or push it by group policy), or use a certificate from your own CA:
+    "cert_file": "C:\\LagSleuth\\board.pem", "key_file": "C:\\LagSleuth\\board.key"
+  (PEM files; restart the service after changing them). Delete the two
+  tls-*.pem files to make a new self-signed one.
+  "http_redirect_port": 80 also answers on http:// and redirects to https://.
+  Configs from before 1.7 stay on plain HTTP until you set "tls": true.
+
+SERVER INSTALL (Windows service)
+  1. Copy LagSleuth.exe to e.g. C:\LagSleuth (config and data are kept there).
+  2. In an Administrator command prompt:
+       C:\LagSleuth\LagSleuth.exe -install
+     This asks for the admin password if none is set, registers the
+     "LagSleuth" service (Local System, automatic delayed start, restarts if it
+     stops unexpectedly), opens the port in Windows Firewall and starts it.
+  3. Browse to https://<server>:5055 and add the targets.
+  Service log: C:\LagSleuth\lagsleuth.log.
+  Stop / start: services.msc, or  sc stop LagSleuth  /  sc start LagSleuth
+  Remove:        C:\LagSleuth\LagSleuth.exe -uninstall   (keeps config + data)
+  To upgrade: sc stop LagSleuth, replace the exe, sc start LagSleuth.
+  Credentials for event logs (below) can't be entered while it runs as a
+  service unless you open the board on the server itself at https://localhost:5055.
 
 WHICH EXE?
   LagSleuth.exe                      normal 64-bit Windows (almost every PC/server)
@@ -20,7 +92,7 @@ FIRST RUN PROMPTS
   - "Windows protected your PC" (SmartScreen): the exe isn't code-signed.
     Click More info > Run anyway.
   - Windows Firewall may ask to allow network access. This only matters if you
-    want to open the dashboard from another PC (http://<this-pc>:5055).
+    want to open the dashboard from another PC (https://<this-pc>:5055).
     To keep it local only, set "host": "127.0.0.1" in config.json.
 
 WHERE THINGS ARE SAVED
@@ -33,6 +105,8 @@ COMMAND LINE OPTIONS
   LagSleuth.exe -port 8080         use a different port
   LagSleuth.exe -no-browser        don't open the browser (e.g. when started at logon)
   LagSleuth.exe -data D:\pingdata  keep config + data somewhere else
+  LagSleuth.exe -set-admin-password   set the admin password, then exit
+  LagSleuth.exe -install / -uninstall  add / remove the Windows service
 
   To start it automatically at logon, put a shortcut to
   "LagSleuth.exe -no-browser" in shell:startup.

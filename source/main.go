@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"embed"
 	"encoding/binary"
 	"encoding/csv"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"math"
@@ -29,7 +31,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var version = "1.6.10"
+var version = "1.7.0"
 
 // ---------------------------------------------------------------------------- config
 
@@ -56,6 +58,22 @@ type Config struct {
 	Host                   string   `json:"host"`
 	Port                   int      `json:"port"`
 	OpenBrowser            bool     `json:"open_browser"`
+
+	TargetMeta       map[string]TargetMeta `json:"target_meta"`        // label / group / alert threshold per target
+	BoardLossPct     float64               `json:"board_loss_pct"`     // loss in the last 5 min that counts as a problem
+	BoardStickyS     float64               `json:"board_sticky_s"`     // a recovered target stays on top this long
+	Admin            *AdminAccount         `json:"admin,omitempty"`    // salted PBKDF2 hash only, set with -set-admin-password
+	TLS              bool                  `json:"tls"`                // serve HTTPS (self-signed cert unless cert_file/key_file)
+	CertFile         string                `json:"cert_file"`          // PEM certificate (chain), optional
+	KeyFile          string                `json:"key_file"`           // PEM private key, optional
+	HTTPRedirectPort int                   `json:"http_redirect_port"` // 0 = off; e.g. 80 to redirect http:// to https://
+}
+
+// TargetMeta is what the board shows next to an IP so people know which service or office it belongs to.
+type TargetMeta struct {
+	Label   string  `json:"label"`
+	Group   string  `json:"group"`
+	AlertMs float64 `json:"alert_ms"` // >0: any reply at or above this many ms counts as a deviation
 }
 
 func defaultConfig() Config {
@@ -67,6 +85,7 @@ func defaultConfig() Config {
 		IncidentWindowS: 10, EventLogs: true, EventLogBeforeS: 180, EventLogAfterS: 180,
 		Metrics: true, MetricsIntervalSeconds: 1, MetricsRetentionDays: 7, ProcessIntervalSeconds: 5,
 		Host: "0.0.0.0", Port: 5055, OpenBrowser: true,
+		TargetMeta: map[string]TargetMeta{}, BoardLossPct: 2, BoardStickyS: 300, TLS: true,
 	}
 }
 
@@ -118,11 +137,27 @@ func loadConfig() {
 	cfg = defaultConfig()
 	b, err := os.ReadFile(cfgPath)
 	if err == nil {
+		// a config.json from before 1.7 has no "tls" key: keep it on plain HTTP so existing bookmarks still work
+		var keys map[string]json.RawMessage
+		if json.Unmarshal(b, &keys) == nil {
+			if _, ok := keys["tls"]; !ok {
+				cfg.TLS = false
+			}
+		}
 		if err := json.Unmarshal(b, &cfg); err != nil {
 			log.Printf("config.json is not valid JSON (%v) - using defaults", err)
 		}
 	}
+	if cfg.TargetMeta == nil {
+		cfg.TargetMeta = map[string]TargetMeta{}
+	}
 	saveConfig()
+}
+
+func targetMeta(t string) TargetMeta {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	return cfg.TargetMeta[t]
 }
 
 func saveConfig() {
@@ -331,6 +366,8 @@ type Monitor struct {
 	threshold    *float64
 	event        *Event
 	normalStreak int
+	alertMs      float64 // per-target hard threshold from TargetMeta (0 = off)
+	lastEventEnd float64 // when the last deviation event closed, for the board's "recovering" state
 }
 
 var (
@@ -339,7 +376,7 @@ var (
 )
 
 func newMonitor(t string) *Monitor {
-	m := &Monitor{target: t, stop: make(chan struct{})}
+	m := &Monitor{target: t, stop: make(chan struct{}), alertMs: targetMeta(t).AlertMs}
 	now := float64(time.Now().Unix())
 	Scan(t, now-6*3600, now+1, func(s Sample) {
 		m.recent = append(m.recent, s)
@@ -385,6 +422,9 @@ func (m *Monitor) isDeviation(rtt float64) bool {
 		return true
 	}
 	if cfg.HighMs > 0 && rtt >= cfg.HighMs {
+		return true
+	}
+	if m.alertMs > 0 && rtt >= m.alertMs {
 		return true
 	}
 	return m.threshold != nil && rtt > *m.threshold
@@ -461,6 +501,7 @@ func (m *Monitor) record(ts, rtt float64) {
 		m.normalStreak++
 		if m.normalStreak >= cfg.EventCloseAfter {
 			m.event.EndTS = fptr(m.event.LastTS)
+			m.lastEventEnd = m.event.LastTS
 			m.event, m.normalStreak = nil, 0
 			eventsDirty = true
 		}
@@ -1289,7 +1330,7 @@ func num(p *float64) string {
 	return strconv.FormatFloat(math.Round(*p*10)/10, 'f', -1, 64)
 }
 
-func routes() *http.ServeMux {
+func routes() http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(webFS, "web")
 	page := func(name string) http.HandlerFunc {
@@ -1299,7 +1340,8 @@ func routes() *http.ServeMux {
 			w.Write(b)
 		}
 	}
-	mux.HandleFunc("GET /{$}", page("index.html"))
+	mux.HandleFunc("GET /{$}", page("board.html"))
+	mux.HandleFunc("GET /investigate", page("index.html"))
 	mux.HandleFunc("GET /report", page("report.html"))
 	mux.Handle("GET /static/", http.FileServer(http.FS(sub)))
 
@@ -1310,61 +1352,9 @@ func routes() *http.ServeMux {
 	processRoutes(mux)
 	credRoutes(mux)
 
-	mux.HandleFunc("POST /api/targets", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Target string `json:"target"`
-		}
-		json.NewDecoder(r.Body).Decode(&body)
-		hosts := strings.FieldsFunc(body.Target, func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
-		var bad []string
-		for _, h := range hosts {
-			if !hostRE.MatchString(h) {
-				bad = append(bad, h)
-			}
-		}
-		if len(hosts) == 0 || len(bad) > 0 {
-			if len(bad) == 0 {
-				bad = []string{"(empty)"}
-			}
-			w.WriteHeader(400)
-			writeJSON(w, map[string]string{"error": "Invalid host name or IP: " + strings.Join(bad, ", ")})
-			return
-		}
-		cfgMu.Lock()
-		for _, h := range hosts {
-			found := false
-			for _, t := range cfg.Targets {
-				if t == h {
-					found = true
-				}
-			}
-			if !found {
-				cfg.Targets = append(cfg.Targets, h)
-			}
-		}
-		saveConfig()
-		cfgMu.Unlock()
-		for _, h := range hosts {
-			startMonitor(h)
-		}
-		writeJSON(w, map[string]any{"ok": true, "added": hosts})
-	})
-
-	mux.HandleFunc("DELETE /api/targets/{t}", func(w http.ResponseWriter, r *http.Request) {
-		t := r.PathValue("t")
-		cfgMu.Lock()
-		kept := cfg.Targets[:0]
-		for _, x := range cfg.Targets {
-			if x != t {
-				kept = append(kept, x)
-			}
-		}
-		cfg.Targets = kept
-		saveConfig()
-		cfgMu.Unlock()
-		stopMonitor(t)
-		writeJSON(w, map[string]bool{"ok": true})
-	})
+	targetRoutes(mux)
+	authRoutes(mux)
+	boardRoutes(mux)
 
 	mux.HandleFunc("GET /api/live", func(w http.ResponseWriter, r *http.Request) {
 		n, err := strconv.Atoi(r.URL.Query().Get("n"))
@@ -1515,7 +1505,7 @@ func routes() *http.ServeMux {
 		}
 		cw.Flush()
 	})
-	return mux
+	return adminGate(mux)
 }
 
 // ---------------------------------------------------------------------------- main
@@ -1524,14 +1514,51 @@ func main() {
 	dataFlag := flag.String("data", "", "folder for config.json and data (default: next to the exe, or %LOCALAPPDATA%\\LagSleuth)")
 	portFlag := flag.Int("port", 0, "override web port")
 	noBrowser := flag.Bool("no-browser", false, "don't open the browser on start")
+	setPw := flag.Bool("set-admin-password", false, "set the admin password used to edit targets, then exit")
+	adminUser := flag.String("admin-user", "admin", "admin user name (with -set-admin-password)")
+	install := flag.Bool("install", false, "install and start LagSleuth as a Windows service (run as Administrator)")
+	uninstall := flag.Bool("uninstall", false, "stop and remove the LagSleuth Windows service")
+	asService := flag.Bool("service", false, "run under the Windows service manager (used by -install)")
 	flag.Parse()
 
 	dataDir = resolveDataDir(*dataFlag)
 	cfgPath = filepath.Join(dataDir, "config.json")
+	if *asService {
+		serviceMode = true
+		logToFile()
+	}
 	loadConfig()
 	if *portFlag > 0 {
 		cfg.Port = *portFlag
 	}
+	switch {
+	case *setPw:
+		os.Exit(setAdminPasswordCLI(*adminUser))
+	case *install:
+		os.Exit(installService(*portFlag))
+	case *uninstall:
+		os.Exit(uninstallService())
+	}
+	if *asService {
+		if err := runAsService(func() { startServer(true) }, func() { clearCreds(); flushEvents() }); err != nil {
+			log.Fatalf("service: %v", err)
+		}
+		return
+	}
+	clearCredsOnExit()
+	startServer(*noBrowser)
+}
+
+// shutdown flushes state and exits; used by Ctrl+C and by the service manager's Stop.
+func shutdown() {
+	clearCreds()
+	flushEvents()
+	os.Exit(0)
+}
+
+var serviceMode bool
+
+func startServer(noBrowser bool) {
 	loadEvents()
 	loadStalls()
 	loadLogs()
@@ -1539,9 +1566,22 @@ func main() {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		if serviceMode {
+			log.Fatalf("could not listen on %s: %v", addr, err)
+		}
 		fmt.Printf("\nCould not start the web server on %s:\n  %v\n\nIs LagSleuth already running? Otherwise change \"port\" in %s\n", addr, err, cfgPath)
 		pauseBeforeExit()
 		os.Exit(1)
+	}
+	var tlsCfg *tls.Config
+	if cfg.TLS {
+		if tlsCfg, err = loadTLS(); err != nil {
+			log.Fatalf("HTTPS: %v", err)
+		}
+		ln = tls.NewListener(ln, tlsCfg)
+		if cfg.HTTPRedirectPort > 0 {
+			go httpRedirect(cfg.HTTPRedirectPort, cfg.Port)
+		}
 	}
 
 	for _, t := range cfg.Targets {
@@ -1551,22 +1591,47 @@ func main() {
 	go housekeeping()
 	go stallWatch()
 	go logCollector()
-	clearCredsOnExit()
 	go metricsManager()
 	go metricsHousekeeping()
+	go sessionSweeper()
 
-	url := fmt.Sprintf("http://localhost:%d", cfg.Port)
+	scheme := "http"
+	if cfg.TLS {
+		scheme = "https"
+	}
+	url := fmt.Sprintf("%s://localhost:%d", scheme, cfg.Port)
 	mode := "live"
 	if simulate {
 		mode = "SIMULATED"
 	}
-	fmt.Printf("LagSleuth %s  (%s pings)\n\n  Dashboard: %s\n  Data:      %s\n  Targets:   %s\n\nLeave this window open while monitoring. Close it (or Ctrl+C) to stop.\n",
-		version, mode, url, dataDir, strings.Join(cfg.Targets, ", "))
-	if cfg.OpenBrowser && !*noBrowser {
-		openBrowser(url)
+	if serviceMode {
+		log.Printf("LagSleuth %s service started (%s pings) on %s, data %s", version, mode, url, dataDir)
+	} else {
+		fmt.Printf("LagSleuth %s  (%s pings)\n\n  Board:     %s\n  Data:      %s\n  Targets:   %s\n\nLeave this window open while monitoring. Close it (or Ctrl+C) to stop.\n",
+			version, mode, url, dataDir, strings.Join(cfg.Targets, ", "))
+		if !adminConfigured() {
+			fmt.Printf("\n  No admin password yet: targets can only be edited from this PC.\n  Run  LagSleuth.exe -set-admin-password  to allow editing from other PCs.\n")
+		}
+		if cfg.OpenBrowser && !noBrowser {
+			openBrowser(url)
+		}
 	}
-	srv := &http.Server{Handler: routes(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: routes(), ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog: log.New(io.Discard, "", 0)} // self-signed cert: browsers' first "TLS handshake error" lines are just noise
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+}
+
+// flushEvents writes the deviation list now (eventSaver does it every 2 s) so nothing is lost on stop.
+func flushEvents() {
+	eventsMu.Lock()
+	b, _ := json.Marshal(events)
+	eventsDirty = false
+	eventsMu.Unlock()
+	os.MkdirAll(filepath.Dir(eventsPath()), 0o755)
+	tmp := eventsPath() + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		os.Rename(tmp, eventsPath())
 	}
 }
