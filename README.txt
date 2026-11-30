@@ -44,15 +44,31 @@ THE BOARD (https://<server>:5055/)
                  flapping target doesn't jump up and down
     Everything else is listed by group, in the order set in Edit targets.
   - Graph: green line = average reply time, turning red wherever it goes above
-    the dashed red alert level. Pale green band = its usual range, grey band =
-    fastest..slowest reply in each moment, red dot = a slow burst hidden in
-    the average, red column = lost pings (solid when nothing came back).
-    Hover for the exact values.
+    the dotted amber alert level. Nothing on the board is red unless something
+    actually went over: earlier problems in the window show as amber numbers
+    (Avg / Max / Loss), "Recovered" targets are amber.
+    Pale green band = its usual range, grey band = fastest..slowest reply in
+    each moment, red dot = a slow burst hidden in the average, red column =
+    lost pings (solid when nothing came back), hatched "no data" = LagSleuth
+    recorded nothing then (stopped, restarting). Hover for the exact values.
     "Per row" scales each graph to its own target; "Shared" uses one ms scale.
   - Click a row for the detailed dashboard (/investigate): distribution, time
     pattern, incidents across hosts, event logs, report.
-  - Wall screen: add ?kiosk=1 to hide the controls, e.g.
-    https://<server>:5055/?kiosk=1#span=1800
+
+TV / VIDEO WALL
+  Open the board full screen on the wall PC with TV mode:
+    https://<server>:5055/?tv=1#span=1800
+  (or press the TV mode button; Esc leaves it). TV mode:
+  - hides the controls and shows a large clock, "updated Ns ago", and the window
+  - scales text and graphs to the screen and always fits every target without
+    scrolling: one column, or two balanced columns on a wide screen when one
+    would make the text too small (force with &cols=1 or &cols=2)
+  - gives spare height to taller graphs
+  - hides the mouse pointer after 3 seconds, keeps the screen awake, and
+    reloads itself when LagSleuth is upgraded on the server
+  - goes red across the top and shows "Not updating" if it loses the server
+  Add &theme=dark or &theme=light to fix the theme for that screen. Use the
+  browser's own full-screen / kiosk mode (e.g. Edge or Chrome with --kiosk).
   - Anyone who can open the page can view it. Changes need the admin sign-in.
 
 ADMIN PASSWORD
