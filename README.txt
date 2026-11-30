@@ -83,7 +83,7 @@ ADMIN PASSWORD
 
 COMPANY LOGO AND TITLE
   Put your logo next to config.json as logo.png (or logo.svg), e.g.
-  C:\LagSleuth\logo.png. A logo made for dark backgrounds (white text) suits the
+  D:\LagSleuth\logo.png. A logo made for dark backgrounds (white text) suits the
   board. It shows top left on the board and in TV mode; no restart needed, just
   reload the page. Set the title next to it in config.json, e.g.
     "board_title": "Network Monitor"
@@ -107,18 +107,22 @@ HTTPS
   data folder), so browsers warn once. Either click through, import
   tls-cert.pem into "Trusted Root Certification Authorities" on the PCs that use
   the board (or push it by group policy), or use a certificate from your own CA:
-    "cert_file": "C:\\LagSleuth\\board.pem", "key_file": "C:\\LagSleuth\\board.key"
+    "cert_file": "D:\\LagSleuth\\board.pem", "key_file": "D:\\LagSleuth\\board.key"
   (PEM files; restart the service after changing them). Delete the two
   tls-*.pem files to make a new self-signed one.
   "http_redirect_port": 80 also answers on http:// and redirects to https://.
   Configs from before 1.7 stay on plain HTTP until you set "tls": true.
 
 SERVER INSTALL (Windows service)
-  1. Copy LagSleuth.exe to e.g. C:\LagSleuth (config and data are kept there).
+  1. Copy LagSleuth.exe to its own folder, e.g. D:\LagSleuth. Any drive or
+     folder works: config.json, data\, the HTTPS certificate, logo and log are
+     all kept next to the exe, and the service is registered with that path.
+     Install it where it will stay; to move it later, -uninstall, move the
+     whole folder, then -install again from the new place.
   2. In an Administrator command prompt:
-       C:\LagSleuth\LagSleuth.exe -install
+       D:\LagSleuth\LagSleuth.exe -install
      or, if something else on the server already uses port 5055:
-       C:\LagSleuth\LagSleuth.exe -install -port 8095
+       D:\LagSleuth\LagSleuth.exe -install -port 8095
      It refuses a port that is already in use. A -port given here is saved in
      config.json ("port"), so the service keeps using it.
      This asks for the admin password if none is set, registers the
@@ -127,9 +131,9 @@ SERVER INSTALL (Windows service)
   3. Browse to https://<server>:<port> and add the targets.
   To change the port later: sc stop LagSleuth, edit "port" in config.json, then
   run -uninstall and -install again so the firewall rule follows it.
-  Service log: C:\LagSleuth\lagsleuth.log.
+  Service log: D:\LagSleuth\lagsleuth.log.
   Stop / start: services.msc, or  sc stop LagSleuth  /  sc start LagSleuth
-  Remove:        C:\LagSleuth\LagSleuth.exe -uninstall   (keeps config + data)
+  Remove:        D:\LagSleuth\LagSleuth.exe -uninstall   (keeps config + data)
   To upgrade: sc stop LagSleuth, replace the exe, sc start LagSleuth.
   Credentials for event logs (below) can't be entered while it runs as a
   service unless you open the board on the server itself at https://localhost:5055.
