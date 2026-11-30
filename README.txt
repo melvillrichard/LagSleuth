@@ -72,10 +72,16 @@ SERVER INSTALL (Windows service)
   1. Copy LagSleuth.exe to e.g. C:\LagSleuth (config and data are kept there).
   2. In an Administrator command prompt:
        C:\LagSleuth\LagSleuth.exe -install
+     or, if something else on the server already uses port 5055:
+       C:\LagSleuth\LagSleuth.exe -install -port 8095
+     It refuses a port that is already in use. A -port given here is saved in
+     config.json ("port"), so the service keeps using it.
      This asks for the admin password if none is set, registers the
      "LagSleuth" service (Local System, automatic delayed start, restarts if it
      stops unexpectedly), opens the port in Windows Firewall and starts it.
-  3. Browse to https://<server>:5055 and add the targets.
+  3. Browse to https://<server>:<port> and add the targets.
+  To change the port later: sc stop LagSleuth, edit "port" in config.json, then
+  run -uninstall and -install again so the firewall rule follows it.
   Service log: C:\LagSleuth\lagsleuth.log.
   Stop / start: services.msc, or  sc stop LagSleuth  /  sc start LagSleuth
   Remove:        C:\LagSleuth\LagSleuth.exe -uninstall   (keeps config + data)

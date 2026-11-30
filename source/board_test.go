@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -254,4 +255,22 @@ func TestWindowSeries(t *testing.T) {
 		t.Errorf("bucket count %v", *pts[0][4])
 	}
 	_ = start
+}
+
+func TestPortFree(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer ln.Close()
+	busy := ln.Addr().(*net.TCPAddr).Port
+	if portFree("0.0.0.0", busy) == nil {
+		t.Errorf("port %d reported free while in use", busy)
+	}
+	ln2, _ := net.Listen("tcp", "127.0.0.1:0")
+	free := ln2.Addr().(*net.TCPAddr).Port
+	ln2.Close()
+	if err := portFree("0.0.0.0", free); err != nil {
+		t.Errorf("free port %d reported busy: %v", free, err)
+	}
 }

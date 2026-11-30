@@ -184,12 +184,25 @@ func installService(port int) int {
 		fmt.Println("Cannot find this exe:", err)
 		return 1
 	}
+	// the port must be free now, or the service would start and stop straight away
+	if err := portFree(cfg.Host, cfg.Port); err != nil {
+		fmt.Printf("Port %d is already in use on this server (%v).\nPick a free one, e.g.:  LagSleuth.exe -install -port 8095\n"+
+			"(If it is LagSleuth itself, run -uninstall first.)\n", cfg.Port, err)
+		return 1
+	}
 	scm, err := openSCM()
 	if err != nil {
 		fmt.Println("Cannot open the service manager:", err)
 		return 1
 	}
 	defer closeSvc(scm)
+
+	if port > 0 { // -port given: keep it in config.json so the service and later runs use it
+		cfgMu.Lock()
+		saveConfig()
+		cfgMu.Unlock()
+		fmt.Printf("Port %d saved in %s\n", cfg.Port, cfgPath)
+	}
 
 	if !adminConfigured() {
 		fmt.Println("No admin password is set yet - set one now (needed to edit targets from other PCs).")
@@ -200,9 +213,6 @@ func installService(port int) int {
 	}
 
 	cmd := fmt.Sprintf(`"%s" -service -data "%s"`, exe, dataDir)
-	if port > 0 {
-		cmd += " -port " + strconv.Itoa(port)
-	}
 	h, _, err := procCreateService.Call(scm, uintptr(unsafe.Pointer(u16(svcName))), uintptr(unsafe.Pointer(u16(svcDisplay))),
 		serviceAllAccess, serviceWin32Own, serviceAutoStart, serviceErrorNormal, uintptr(unsafe.Pointer(u16(cmd))), 0, 0, 0, 0, 0)
 	if h == 0 {
