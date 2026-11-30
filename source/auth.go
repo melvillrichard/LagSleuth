@@ -202,12 +202,17 @@ func adminGate(next http.Handler) http.Handler {
 			writeJSON(w, map[string]string{"error": "missing X-LagSleuth header"})
 			return
 		}
-		reloadAdmin() // a password set from the command line meanwhile must not be lost by the next saveConfig
+		if cfgError != "" { // changes couldn't be saved, and the broken file must not be overwritten
+			w.WriteHeader(409)
+			writeJSON(w, map[string]string{"error": "config.json on the server has an error (" + cfgError + "). Fix it and restart before making changes."})
+			return
+		}
+		syncFromDisk() // a password or title set by hand meanwhile must not be lost by the next saveConfig
 		if !canEdit(r) {
 			w.WriteHeader(401)
 			msg := "Sign in as admin to make changes"
 			if !adminConfigured() {
-				msg = "No admin password is set yet: changes are only allowed on the server itself. Run LagSleuth.exe -set-admin-password there."
+				msg = "No admin password is set yet: changes are only allowed on the server itself. Run " + exeName() + " -set-admin-password there."
 			}
 			writeJSON(w, map[string]string{"error": msg})
 			return

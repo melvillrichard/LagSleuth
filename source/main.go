@@ -151,13 +151,40 @@ func loadConfig() {
 			}
 		}
 		if err := json.Unmarshal(b, &cfg); err != nil {
-			log.Printf("config.json is not valid JSON (%v) - using defaults", err)
+			// never overwrite a hand-edited file that has a typo: that would throw away the targets.
+			// Run on defaults, keep the file as it is, and say where the mistake is.
+			cfgError = describeJSONError(b, err)
+			cfg = defaultConfig()
+			cfg.Targets = nil
+			log.Printf("config.json has an error (%s) - NOT loaded and NOT overwritten; fix it and restart", cfgError)
+			if !serviceMode {
+				fmt.Printf("\n  config.json has an error: %s\n  Nothing was loaded and the file was left as it is. Fix it and restart.\n\n", cfgError)
+			}
 		}
 	}
 	if cfg.TargetMeta == nil {
 		cfg.TargetMeta = map[string]TargetMeta{}
 	}
 	saveConfig()
+}
+
+// cfgError is set when config.json could not be read; saving is then disabled so the file isn't lost.
+var cfgError string
+
+func describeJSONError(b []byte, err error) string {
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	off := int64(-1)
+	if errors.As(err, &se) {
+		off = se.Offset
+	} else if errors.As(err, &te) {
+		off = te.Offset
+	}
+	if off < 0 {
+		return err.Error()
+	}
+	line := 1 + strings.Count(string(b[:min(int(off), len(b))]), "\n")
+	return fmt.Sprintf("line %d: %v", line, err)
 }
 
 func targetMeta(t string) TargetMeta {
@@ -167,8 +194,37 @@ func targetMeta(t string) TargetMeta {
 }
 
 func saveConfig() {
+	if cfgError != "" {
+		return
+	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
-	os.WriteFile(cfgPath, b, 0o644)
+	tmp := cfgPath + ".tmp" // write then rename, so a crash never leaves half a file
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		if os.Rename(tmp, cfgPath) != nil {
+			os.WriteFile(cfgPath, b, 0o644)
+			os.Remove(tmp)
+		}
+	}
+}
+
+// syncFromDisk picks up hand edits of settings that are safe to change while running (admin password,
+// board title), so an edit made while the service runs is not lost the next time it saves config.json.
+func syncFromDisk() {
+	reloadAdmin()
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return
+	}
+	var c struct {
+		BoardTitle *string `json:"board_title"`
+	}
+	if json.Unmarshal(b, &c) != nil || c.BoardTitle == nil {
+		return
+	}
+	t := cleanTitle(*c.BoardTitle)
+	cfgMu.Lock()
+	cfg.BoardTitle = t
+	cfgMu.Unlock()
 }
 
 // ---------------------------------------------------------------------------- storage
@@ -1357,6 +1413,8 @@ func routes() http.Handler {
 	page := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			b, _ := fs.ReadFile(sub, name)
+			b = brandPage(b)
+			w.Header().Set("Cache-Control", "no-cache")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write(b)
 		}
@@ -1490,7 +1548,7 @@ func routes() http.Handler {
 			evs = kept
 		}
 		w.Header().Set("Content-Type", "text/csv")
-		w.Header().Set("Content-Disposition", "attachment; filename=lagsleuth_deviations.csv")
+		w.Header().Set("Content-Disposition", "attachment; filename="+fileSlug()+"_deviations.csv")
 		cw := csv.NewWriter(w)
 		cw.Write([]string{"target", "start", "end", "duration_s", "deviating_pings", "timeouts", "peak_ms", "avg_ms", "baseline_ms", "threshold_ms"})
 		for i := len(evs) - 1; i >= 0; i-- {
@@ -1509,7 +1567,7 @@ func routes() http.Handler {
 		start, end := window(r)
 		targets, _ := reqTargets(r)
 		w.Header().Set("Content-Type", "text/csv")
-		w.Header().Set("Content-Disposition", "attachment; filename=lagsleuth_samples.csv")
+		w.Header().Set("Content-Disposition", "attachment; filename="+fileSlug()+"_samples.csv")
 		cw := csv.NewWriter(w)
 		cw.Write([]string{"timestamp", "target", "rtt_ms", "deviation"})
 		for _, t := range targets {

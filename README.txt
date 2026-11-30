@@ -85,10 +85,20 @@ COMPANY LOGO AND TITLE
   Put your logo next to config.json as logo.png (or logo.svg), e.g.
   D:\LagSleuth\logo.png. A logo made for dark backgrounds (white text) suits the
   board. It shows top left on the board and in TV mode; no restart needed, just
-  reload the page. Set the title next to it in config.json, e.g.
-    "board_title": "Network Monitor"
-  (restart the service after editing config.json). Without either, the board
-  just says "LagSleuth board".
+  reload the page.
+  Title: sign in on the board > Edit targets > Board title > Save title. The
+  title replaces the name LagSleuth everywhere people see it: board, TV mode,
+  dashboard, report, browser tab titles, tooltips and downloaded file names
+  (network_monitor_samples.csv). New self-signed certificates and a new
+  -install (services.msc display name) use it too.
+  It is stored in config.json as "board_title"; editing that by hand also works
+  and is picked up on the next page load, no restart needed.
+  The exe itself keeps its file name; you may rename it (e.g. NetworkMonitor.exe)
+  before running -install, and the hints on the board follow the new name.
+  If config.json is edited by hand and has a mistake (a missing comma or
+  quote), it is NOT loaded and NOT overwritten: the board shows a red banner
+  with the line number, and changes are refused until it is fixed and the
+  service restarted.
 
 EDIT TARGETS (signed in as admin)
   Add hosts with a label (e.g. "Head office firewall") and a group

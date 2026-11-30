@@ -553,10 +553,16 @@ func metricRoutes(mux *http.ServeMux) {
 	// POST /api/settings {"metrics_interval_seconds": 5, "metrics": true} -> change live, saved to config.json
 	mux.HandleFunc("POST /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Interval *float64 `json:"metrics_interval_seconds"`
-			Metrics  *bool    `json:"metrics"`
+			Interval   *float64 `json:"metrics_interval_seconds"`
+			Metrics    *bool    `json:"metrics"`
+			BoardTitle *string  `json:"board_title"`
 		}
 		json.NewDecoder(r.Body).Decode(&body)
+		if cfgError != "" {
+			w.WriteHeader(409)
+			writeJSON(w, map[string]string{"error": "config.json has an error (" + cfgError + "): fix it on the server and restart before changing settings"})
+			return
+		}
 		cfgMu.Lock()
 		if body.Interval != nil {
 			cfg.MetricsIntervalSeconds = math.Min(math.Max(*body.Interval, 1), 300)
@@ -564,10 +570,16 @@ func metricRoutes(mux *http.ServeMux) {
 		if body.Metrics != nil {
 			cfg.Metrics = *body.Metrics
 		}
+		if body.BoardTitle != nil {
+			cfg.BoardTitle = cleanTitle(*body.BoardTitle)
+		}
 		saveConfig()
-		iv, on := cfg.MetricsIntervalSeconds, cfg.Metrics
+		iv, on, title := cfg.MetricsIntervalSeconds, cfg.Metrics, cfg.BoardTitle
 		cfgMu.Unlock()
-		writeJSON(w, map[string]any{"ok": true, "metrics_interval_seconds": iv, "metrics": on})
+		if body.BoardTitle != nil {
+			auditf(r, "set board title to %q", title)
+		}
+		writeJSON(w, map[string]any{"ok": true, "metrics_interval_seconds": iv, "metrics": on, "board_title": title})
 	})
 }
 

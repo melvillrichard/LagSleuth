@@ -120,6 +120,11 @@
 
   .banner { margin: .85rem 1.7rem 0; padding: .6rem .9rem; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--text-2); }
   .banner code { font-family: var(--mono); color: var(--text); }
+  .banner.bad { background: var(--critical-wash); box-shadow: inset 0 0 0 1px var(--critical); }
+  .kiosk .banner.bad { display: block !important; }
+  .titlerow { display: flex; gap: .55rem; align-items: end; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--grid); }
+  .titlerow > div { flex: 1; max-width: 26rem; }
+  .titlerow label { margin-top: 0; }
   main { padding: .55rem 1.7rem 2.5rem; }
 
   /* table-like rows; the graph column is the same width in every row so time lines up vertically */
@@ -306,6 +311,10 @@
 <dialog id="editDlg">
   <div class="dlg">
     <h3>Edit targets <span class="spacer"></span><button class="btn" id="editClose" type="button">Close</button></h3>
+    <form id="titleForm" class="titlerow">
+      <div><label for="boardTitle">Board title (shown on every page and in TV mode)</label><input id="boardTitle" maxlength="60" placeholder="e.g. Network Monitor"></div>
+      <button class="btn primary" type="submit">Save title</button>
+    </form>
     <form id="addForm" class="addgrid">
       <div><label for="aHost">Host names / IPs (comma separated)</label><input id="aHost" placeholder="e.g. 203.0.113.1" required></div>
       <div><label for="aLabel">Label</label><input id="aLabel" placeholder="e.g. Head office firewall"></div>
@@ -471,6 +480,7 @@ async function loadMe() {
   $('authBtn').hidden = !m.configured;
   $('editBtn').hidden = !m.can_edit;
   const b = $('banner');
+  if (state.brand?.config_error) return;   // that warning matters more and stays up
   if (!m.configured) {
     b.hidden = false;
     b.innerHTML = m.can_edit
@@ -949,6 +959,7 @@ $('editClose').addEventListener('click', () => { $('editDlg').close(); refresh(t
 async function openEdit() {
   $('editErr').textContent = '';
   if (!$('editDlg').open) $('editDlg').showModal();
+  if (state.brand && document.activeElement !== $('boardTitle')) $('boardTitle').value = state.brand.custom ? state.brand.title : '';
   let list;
   try { list = await api('/api/targets/meta'); } catch (e) { $('editErr').textContent = e.message; return; }
   const groups = [...new Set(list.map(t => t.group).filter(Boolean))].sort();
@@ -1009,6 +1020,14 @@ $('addForm').addEventListener('submit', async e => {
     openEdit();
   } catch (err) { $('editErr').textContent = err.message; needSignIn(err); }
 });
+$('titleForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({ board_title: $('boardTitle').value }) });
+    toast('Title saved');
+    location.reload();   // every page text uses the title, so reload to show it everywhere
+  } catch (err) { $('editErr').textContent = err.message; needSignIn(err); }
+});
 $('impBtn').addEventListener('click', async () => {
   try {
     const r = await api('/api/targets/import', { method: 'POST', body: JSON.stringify({ text: $('impText').value }) });
@@ -1021,9 +1040,13 @@ $('impBtn').addEventListener('click', async () => {
 async function loadBrand() {
   try {
     const b = await api('/api/brand');
-    const custom = b.title && b.title !== 'LagSleuth';
-    $('title').innerHTML = custom ? esc(b.title) : 'LagSleuth <span>board</span>';
-    document.title = b.title || 'LagSleuth Board';
+    state.brand = b;
+    $('title').innerHTML = b.custom ? esc(b.title) : esc(b.title) + ' <span>board</span>';
+    document.title = b.custom ? b.title : b.title + ' Board';
+    if (b.config_error) {
+      const bn = $('banner'); bn.hidden = false; bn.classList.add('bad');
+      bn.innerHTML = `<b>config.json on the server has an error</b> (${esc(b.config_error)}). Nothing in it was loaded and it was left as it is: fix it, then restart the service. Changes can't be saved until then.`;
+    }
     if (b.logo) {
       const img = $('logo');
       await new Promise(res => { img.onload = img.onerror = res; img.src = b.logo; });

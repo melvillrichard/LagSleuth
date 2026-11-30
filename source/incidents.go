@@ -488,7 +488,7 @@ func incidentRoutes(mux *http.ServeMux) {
 			}
 		}
 		w.Header().Set("Content-Type", "text/csv")
-		w.Header().Set("Content-Disposition", "attachment; filename=lagsleuth_incidents.csv")
+		w.Header().Set("Content-Disposition", "attachment; filename="+fileSlug()+"_incidents.csv")
 		cw := csv.NewWriter(w)
 		cw.Write([]string{"start", "end", "duration_s", "hosts_affected", "hosts_monitored", "affected", "clean",
 			"worst_target", "peak_ms", "deviating_pings", "timeouts", "onset_spread_s", "monitor_stall_ms", "other_hosts_affected"})

@@ -314,3 +314,57 @@ func TestPortFree(t *testing.T) {
 		t.Errorf("free port %d reported busy: %v", free, err)
 	}
 }
+
+func TestBrokenConfigIsNotOverwritten(t *testing.T) {
+	dataDir = t.TempDir()
+	cfgPath = filepath.Join(dataDir, "config.json")
+	broken := "{\n  \"targets\": [\"8.8.8.8\", \"1.1.1.1\"]\n  \"board_title\": \"Network Monitor\"\n}\n" // missing comma
+	os.WriteFile(cfgPath, []byte(broken), 0o644)
+	loadConfig()
+	defer func() { cfgError = "" }()
+	if cfgError == "" || !strings.Contains(cfgError, "line 3") {
+		t.Errorf("error not reported with its line: %q", cfgError)
+	}
+	saveConfig()
+	if b, _ := os.ReadFile(cfgPath); string(b) != broken {
+		t.Error("broken config.json was overwritten")
+	}
+	h := routes()
+	if w := do(h, "POST", "/api/settings", "127.0.0.1:1", `{"board_title":"x"}`, true, nil); w.Code != 409 {
+		t.Errorf("change accepted while config.json is broken: %d", w.Code)
+	}
+}
+
+func TestBoardTitleEverywhere(t *testing.T) {
+	setupAuthTest(t)
+	page := []byte(`<title>LagSleuth Board</title><h1>LagSleuth</h1> headers:{'X-LagSleuth':'1'} run LagSleuth.exe -x · LagSleuth's memory · a.download = ` + "`lagsleuth_${x}.png`")
+	if got := string(brandPage(page)); got != string(page) && exeName() == "LagSleuth.exe" {
+		t.Errorf("page changed without a title: %s", got)
+	}
+	// set by hand in config.json while running: picked up without a restart and not lost by the next save
+	b, _ := os.ReadFile(cfgPath)
+	var raw map[string]any
+	json.Unmarshal(b, &raw)
+	raw["board_title"] = `Network <b>Monitor</b>"`
+	b, _ = json.Marshal(raw)
+	os.WriteFile(cfgPath, b, 0o644)
+	syncFromDisk()
+	if appName() != "Network bMonitor/b" {
+		t.Errorf("title not cleaned / picked up: %q", appName())
+	}
+	cfg.BoardTitle = "Network Monitor"
+	saveConfig()
+	got := string(brandPage(page))
+	for _, bad := range []string{">LagSleuth", "LagSleuth Board", "LagSleuth's", "lagsleuth_"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q still in page: %s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "'X-LagSleuth'") || !strings.Contains(got, "<title>Network Monitor Board</title>") ||
+		!strings.Contains(got, "network_monitor_${x}.png") || !strings.Contains(got, exeName()+" -x") {
+		t.Errorf("unexpected page: %s", got)
+	}
+	if fileSlug() != "network_monitor" {
+		t.Errorf("slug %q", fileSlug())
+	}
+}

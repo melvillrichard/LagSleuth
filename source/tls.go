@@ -101,7 +101,7 @@ func makeSelfSigned(certFile, keyFile string) error {
 	dns, ips := localNames()
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: dns[len(dns)-1], Organization: []string{"LagSleuth (self-signed)"}},
+		Subject:               pkix.Name{CommonName: dns[len(dns)-1], Organization: []string{appName() + " (self-signed)"}},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().AddDate(5, 0, 0),
 		KeyUsage:              x509.KeyUsageDigitalSignature,

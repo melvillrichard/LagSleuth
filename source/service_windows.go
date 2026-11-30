@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -213,7 +214,7 @@ func installService(port int) int {
 	}
 
 	cmd := fmt.Sprintf(`"%s" -service -data "%s"`, exe, dataDir)
-	h, _, err := procCreateService.Call(scm, uintptr(unsafe.Pointer(u16(svcName))), uintptr(unsafe.Pointer(u16(svcDisplay))),
+	h, _, err := procCreateService.Call(scm, uintptr(unsafe.Pointer(u16(svcName))), uintptr(unsafe.Pointer(u16(serviceDisplayName()))),
 		serviceAllAccess, serviceWin32Own, serviceAutoStart, serviceErrorNormal, uintptr(unsafe.Pointer(u16(cmd))), 0, 0, 0, 0, 0)
 	if h == 0 {
 		if en, ok := err.(syscall.Errno); ok && en == errServiceExists {
@@ -225,7 +226,7 @@ func installService(port int) int {
 	}
 	defer closeSvc(h)
 
-	desc := struct{ d *uint16 }{u16(svcDesc)}
+	desc := struct{ d *uint16 }{u16(strings.ReplaceAll(svcDesc, "LagSleuth", appName()))}
 	procChangeServiceConfig2.Call(h, configDescription, uintptr(unsafe.Pointer(&desc)))
 	delayed := struct{ on int32 }{1}
 	procChangeServiceConfig2.Call(h, configDelayedAuto, uintptr(unsafe.Pointer(&delayed)))
@@ -292,4 +293,12 @@ func uninstallService() int {
 	firewallRule(false)
 	fmt.Println("Stopped and removed the LagSleuth service and its firewall rule. config.json and data are kept.")
 	return 0
+}
+
+// serviceDisplayName is what services.msc shows: the board title when one is set.
+func serviceDisplayName() string {
+	if n := appName(); n != "LagSleuth" {
+		return n
+	}
+	return svcDisplay
 }
