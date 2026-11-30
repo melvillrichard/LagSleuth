@@ -129,16 +129,20 @@ SERVER INSTALL (Windows service)
      all kept next to the exe, and the service is registered with that path.
      Install it where it will stay; to move it later, -uninstall, move the
      whole folder, then -install again from the new place.
-  2. In an Administrator command prompt:
+  2. Close LagSleuth if it is running in a console window (Ctrl+C): the
+     service and a console copy must not run at the same time.
+  3. In an Administrator command prompt:
        D:\LagSleuth\LagSleuth.exe -install
-     or, if something else on the server already uses port 5055:
-       D:\LagSleuth\LagSleuth.exe -install -port 8095
-     It refuses a port that is already in use. A -port given here is saved in
-     config.json ("port"), so the service keeps using it.
+     or, if something else on the server already uses port 5055, and with the
+     board title set at the same time:
+       D:\LagSleuth\LagSleuth.exe -install -port 8095 -title "Network Monitor"
+     It refuses a port that is already in use. -port and -title are saved in
+     config.json ("port", "board_title"), so the service keeps using them, and
+     services.msc lists the service under the title.
      This asks for the admin password if none is set, registers the
      "LagSleuth" service (Local System, automatic delayed start, restarts if it
      stops unexpectedly), opens the port in Windows Firewall and starts it.
-  3. Browse to https://<server>:<port> and add the targets.
+  4. Browse to https://<server>:<port> and add the targets.
   To change the port later: sc stop LagSleuth, edit "port" in config.json, then
   run -uninstall and -install again so the firewall rule follows it.
   Service log: D:\LagSleuth\lagsleuth.log.
@@ -172,6 +176,7 @@ COMMAND LINE OPTIONS
   LagSleuth.exe -data D:\pingdata  keep config + data somewhere else
   LagSleuth.exe -set-admin-password   set the admin password, then exit
   LagSleuth.exe -install / -uninstall  add / remove the Windows service
+  LagSleuth.exe -title "Network Monitor"  set the board title (saved)
 
   To start it automatically at logon, put a shortcut to
   "LagSleuth.exe -no-browser" in shell:startup.

@@ -1629,7 +1629,10 @@ func main() {
 	install := flag.Bool("install", false, "install and start LagSleuth as a Windows service (run as Administrator)")
 	uninstall := flag.Bool("uninstall", false, "stop and remove the LagSleuth Windows service")
 	asService := flag.Bool("service", false, "run under the Windows service manager (used by -install)")
+	title := flag.String("title", "", `board title shown instead of "LagSleuth" (saved to config.json), e.g. -title "Network Monitor"`)
 	flag.Parse()
+	titleGiven := false
+	flag.Visit(func(f *flag.Flag) { titleGiven = titleGiven || f.Name == "title" })
 
 	dataDir = resolveDataDir(*dataFlag)
 	cfgPath = filepath.Join(dataDir, "config.json")
@@ -1640,6 +1643,17 @@ func main() {
 	loadConfig()
 	if *portFlag > 0 {
 		cfg.Port = *portFlag
+	}
+	if titleGiven && !*asService {
+		if cfgError != "" {
+			fmt.Println("Title not saved: config.json has an error (" + cfgError + "). Fix it first.")
+			os.Exit(1)
+		}
+		cfgMu.Lock()
+		cfg.BoardTitle = cleanTitle(*title)
+		saveConfig()
+		cfgMu.Unlock()
+		fmt.Printf("Board title set to %q (saved in %s)\n", appName(), cfgPath)
 	}
 	switch {
 	case *setPw:
