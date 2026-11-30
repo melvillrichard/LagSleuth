@@ -8,16 +8,22 @@
 <style>
   :root {
     color-scheme: dark;
-    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321;
-    --text: #f0efec; --text-2: #c3c2b7; --muted: #898781;
-    --grid: #2c2c2a; --axis: #383835;
-    --series: #3987e5;
-    --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
-    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    /* RED5 house style, same as the board */
+    --page: #0B1220; --surface: #141E33; --surface-2: #1E293B;
+    --text: #F1F5F9; --text-2: #CBD5E1; --muted: #8A99B4;
+    --grid: #26324A; --axis: #354461;
+    --series: #60A5FA;
+    --good: #34D399; --warning: #FBBF24; --serious: #FB923C; --critical: #F87171;
+    --mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--axis); flex-wrap: wrap; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--grid); flex-wrap: wrap;
+    position: sticky; top: 0; z-index: 10; background: rgba(7,12,23,.92); backdrop-filter: blur(8px); }
+  .panel, .tcard, .tile { border-radius: 14px !important; }
+  .panel h2 { font-weight: 700 !important; letter-spacing: .1em !important; font-size: 12px !important; }
+  .seg button.on { background: #2A3C54 !important; }
+  .log { background: #070C17 !important; }
   header h1 { font-size: 18px; margin: 0; font-weight: 600; }
   header .spacer { flex: 1; }
   .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

@@ -66,6 +66,7 @@ type Config struct {
 	NormalSpread     float64               `json:"normal_spread"`      // out of normal above max(p95 x this, median + deviation_min_delta_ms)
 	AlertPings       int                   `json:"alert_pings"`        // this many out-of-normal pings…
 	AlertOfLast      int                   `json:"alert_of_last"`      // …among the last N turn a row red (a single spike doesn't)
+	BoardTitle       string                `json:"board_title"`        // title on the board (default LagSleuth); logo: logo.svg / logo.png in the data folder
 	Admin            *AdminAccount         `json:"admin,omitempty"`    // salted PBKDF2 hash only, set with -set-admin-password
 	TLS              bool                  `json:"tls"`                // serve HTTPS (self-signed cert unless cert_file/key_file)
 	CertFile         string                `json:"cert_file"`          // PEM certificate (chain), optional
@@ -1375,6 +1376,7 @@ func routes() http.Handler {
 	targetRoutes(mux)
 	authRoutes(mux)
 	boardRoutes(mux)
+	brandRoutes(mux)
 
 	mux.HandleFunc("GET /api/live", func(w http.ResponseWriter, r *http.Request) {
 		n, err := strconv.Atoi(r.URL.Query().Get("n"))

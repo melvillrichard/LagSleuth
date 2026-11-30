@@ -81,6 +81,15 @@ ADMIN PASSWORD
   browser on the server itself. 10 wrong passwords from one PC lock it out
   for 5 minutes. Every change is logged in data\audit.log.
 
+COMPANY LOGO AND TITLE
+  Put your logo next to config.json as logo.png (or logo.svg), e.g.
+  C:\LagSleuth\logo.png. A logo made for dark backgrounds (white text) suits the
+  board. It shows top left on the board and in TV mode; no restart needed, just
+  reload the page. Set the title next to it in config.json, e.g.
+    "board_title": "Network Monitor"
+  (restart the service after editing config.json). Without either, the board
+  just says "LagSleuth board".
+
 EDIT TARGETS (signed in as admin)
   Add hosts with a label (e.g. "Head office firewall") and a group
   (e.g. "Offices"). Edit labels / groups inline, drag rows to reorder, Remove to
