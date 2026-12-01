@@ -33,7 +33,8 @@
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
   [Parameter(ParameterSetName = 'Run', Mandatory = $true)][string]$Url,
-  [Parameter(ParameterSetName = 'Run', Mandatory = $true)][int[]]$Screens,
+  # text, split below: with "powershell -File" a 1,4 arrives as the string "1,4", which [int[]] would read as 14
+  [Parameter(ParameterSetName = 'Run', Mandatory = $true)][string[]]$Screens,
   [Parameter(ParameterSetName = 'Run')][switch]$Sound,
   [Parameter(ParameterSetName = 'Run')][switch]$NoWatch,
   [Parameter(ParameterSetName = 'Run')][switch]$AddToStartup,
@@ -122,8 +123,10 @@ if (-not $Browser) {
     Where-Object { Test-Path $_ } | Select-Object -First 1
   if (-not $Browser) { throw 'Microsoft Edge (msedge.exe) was not found; pass -Browser with its full path.' }
 }
+$Screens = @($Screens -join ',' -split '[,;\s]+' | Where-Object { $_ })
+foreach ($n in $Screens) { if ($n -notmatch '^\d+$') { throw "-Screens takes screen numbers, e.g. -Screens 1,4 (got '$n')." } }
 $all = @(Get-WallScreens)
-$targets = foreach ($n in $Screens) {
+$targets = foreach ($n in ($Screens | ForEach-Object { [int]$_ })) {
   $s = $all | Where-Object Number -eq $n
   if (-not $s) { throw "There is no screen $n. This PC has $($all.Count) screen(s); run with -List to see their numbers." }
   $s
