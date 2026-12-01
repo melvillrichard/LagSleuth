@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net"
@@ -192,7 +193,7 @@ func TestParseImport(t *testing.T) {
 	if len(items) != 3 || len(bad) != 1 {
 		t.Fatalf("items %+v bad %v", items, bad)
 	}
-	if items[0] != (targetInfo{"8.8.8.8", "Google DNS", "Internet", 0}) || items[1] != (targetInfo{"10.0.0.1", "Core", "DC", 40}) {
+	if items[0] != (targetInfo{"8.8.8.8", "Google DNS", "Internet", 0, false}) || items[1] != (targetInfo{"10.0.0.1", "Core", "DC", 40, false}) {
 		t.Errorf("parsed %+v", items)
 	}
 }
@@ -291,8 +292,8 @@ func TestWindowSeries(t *testing.T) {
 	if len(pts) != 10 || st.Sent != 60 || st.Loss != 0 || st.Avg == nil || *st.Avg != 1 || st.P95 == nil || *st.P95 != 1 {
 		t.Errorf("points %d stats %+v", len(pts), st)
 	}
-	if *pts[0][4] != 6 { // 10 s spacing -> 6 pings per minute
-		t.Errorf("bucket count %v", *pts[0][4])
+	if pts[0][4] != 6 { // 10 s spacing -> 6 pings per minute
+		t.Errorf("bucket count %v", pts[0][4])
 	}
 	_ = start
 }
@@ -399,5 +400,96 @@ func TestScanSurvivesClockStepBack(t *testing.T) {
 	f := d["files_newest_first"].([]diagFile)
 	if len(f) == 0 || f[0].OutOfOrder != 1 || f[0].Future != 120 || !f[0].Aligned {
 		t.Errorf("diag: %+v", f)
+	}
+}
+
+func TestProxyRequestsAreRemote(t *testing.T) {
+	setupAuthTest(t) // no admin password yet: only the server itself may change things
+	direct := routes()
+	proxied := viaProxyHandler(routes())
+	send := func(h http.Handler, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://127.0.0.1:8096"+path, strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:50000" // IIS connects from the server itself
+		r.Header.Set("X-LagSleuth", "1")
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	xff := map[string]string{"X-Forwarded-For": "10.1.2.3:51234"}
+	if w := send(proxied, "PUT", "/api/targets/10.0.0.1", `{"label":"x"}`, xff); w.Code != 401 {
+		t.Errorf("office PC through IIS could edit without signing in: %d", w.Code)
+	}
+	if w := send(direct, "PUT", "/api/targets/10.0.0.1", `{"label":"x"}`, nil); w.Code != 200 {
+		t.Errorf("browser on the server itself refused: %d", w.Code)
+	}
+	if w := send(proxied, "POST", "/api/credentials", `{"host":"10.0.0.1","user":"a","password":"b"}`, map[string]string{"Host": "localhost"}); w.Code < 400 {
+		t.Errorf("credentials accepted through IIS: %d", w.Code)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("X-Forwarded-For", "spoofed, 10.9.8.7:1234")
+	r = r.WithContext(context.WithValue(r.Context(), proxyKey{}, true))
+	if ip := remoteIP(r); ip != "10.9.8.7" {
+		t.Errorf("client address from IIS = %q", ip)
+	}
+	r2 := httptest.NewRequest("GET", "/", nil)
+	r2.RemoteAddr = "10.5.5.5:1"
+	r2.Header.Set("X-Forwarded-For", "127.0.0.1")
+	if ip := remoteIP(r2); ip != "10.5.5.5" {
+		t.Errorf("X-Forwarded-For trusted on a direct connection: %q", ip)
+	}
+}
+
+func TestConfigUpgrade(t *testing.T) {
+	dataDir = t.TempDir()
+	cfgPath = filepath.Join(dataDir, "config.json")
+	// a 1.7 board config: 30-day retention written by the old default, no metrics_auto / config_version
+	os.WriteFile(cfgPath, []byte(`{"targets":["10.0.0.1"],"retention_days":30,"tls":true,"target_meta":{}}`), 0o644)
+	loadConfig()
+	if cfg.RetentionDays != 90 || cfg.MetricsAuto || cfg.ConfigVersion != configVersion {
+		t.Errorf("board config not upgraded: retention %d auto %v version %d", cfg.RetentionDays, cfg.MetricsAuto, cfg.ConfigVersion)
+	}
+	if serverMetricsFor("10.0.0.1") {
+		t.Error("server metrics on without the target being ticked")
+	}
+	cfg.TargetMeta["10.0.0.1"] = TargetMeta{Servers: true}
+	if !serverMetricsFor("10.0.0.1") || serverMetricsFor("8.8.8.8") {
+		t.Error("server metrics tick not honoured")
+	}
+	// an original investigation-tool config keeps polling every private host, and a chosen retention stays
+	os.WriteFile(cfgPath, []byte(`{"targets":["10.0.0.1"],"retention_days":14}`), 0o644)
+	loadConfig()
+	if !cfg.MetricsAuto || cfg.RetentionDays != 14 {
+		t.Errorf("old config changed: auto %v retention %d", cfg.MetricsAuto, cfg.RetentionDays)
+	}
+}
+
+func TestAuditTrimAndLogRotation(t *testing.T) {
+	dataDir = t.TempDir()
+	os.MkdirAll(filepath.Join(dataDir, "data"), 0o755)
+	p := filepath.Join(dataDir, "data", "audit.log")
+	old := time.Now().AddDate(0, -4, 0).Format("2006-01-02 15:04:05")
+	recent := time.Now().Format("2006-01-02 15:04:05")
+	os.WriteFile(p, []byte(old+" admin from x: old\r\n"+recent+" admin from x: new\r\n"), 0o644)
+	trimAuditLog(float64(time.Now().AddDate(0, 0, -90).Unix()))
+	if b, _ := os.ReadFile(p); strings.Contains(string(b), "old") || !strings.Contains(string(b), "new") {
+		t.Errorf("audit log after trim: %q", b)
+	}
+	lp := filepath.Join(dataDir, "lagsleuth.log")
+	l, err := newRotatingLog(lp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := []byte(strings.Repeat("x", 1<<20))
+	for i := 0; i < 12; i++ {
+		l.Write(chunk)
+	}
+	l.f.Close()
+	a, _ := os.Stat(lp)
+	b, _ := os.Stat(lp + ".1")
+	if a == nil || b == nil || a.Size() > logRotateBytes || b.Size() > logRotateBytes {
+		t.Errorf("log not rotated: %v %v", a, b)
 	}
 }

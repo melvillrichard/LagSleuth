@@ -251,7 +251,7 @@ func localOnly(w http.ResponseWriter, r *http.Request) bool {
 	}
 	host = strings.Trim(strings.ToLower(host), "[]")
 	p := net.ParseIP(ip)
-	if p == nil || !p.IsLoopback() || (host != "localhost" && host != "127.0.0.1" && host != "::1") || r.Header.Get("X-LagSleuth") != "1" {
+	if viaProxy(r) || p == nil || !p.IsLoopback() || (host != "localhost" && host != "127.0.0.1" && host != "::1") || r.Header.Get("X-LagSleuth") != "1" {
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, map[string]string{"error": "Credentials can only be entered in a browser on the PC running LagSleuth, at http://localhost:" + listenPort()})
 		return false

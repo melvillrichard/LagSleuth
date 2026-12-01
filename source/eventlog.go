@@ -200,6 +200,11 @@ func collectHost(host, label string, from, to float64) HostLogs {
 		hl.Error = "public address - not a managed Windows host"
 		return hl
 	}
+	if host != "" && !serverMetricsFor(host) {
+		hl.Status = "skipped"
+		hl.Error = "not marked as a server (tick Server metrics in Edit targets to read its event logs)"
+		return hl
+	}
 	hostFailMu.Lock()
 	until, failing := hostFailUntil[host]
 	hostFailMu.Unlock()

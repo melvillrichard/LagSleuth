@@ -31,7 +31,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var version = "1.7.0"
+var version = "1.8.0"
 
 // ---------------------------------------------------------------------------- config
 
@@ -72,26 +72,32 @@ type Config struct {
 	CertFile         string                `json:"cert_file"`          // PEM certificate (chain), optional
 	KeyFile          string                `json:"key_file"`           // PEM private key, optional
 	HTTPRedirectPort int                   `json:"http_redirect_port"` // 0 = off; e.g. 80 to redirect http:// to https://
+	ProxyPort        int                   `json:"proxy_port"`         // 0 = off; plain HTTP on 127.0.0.1 only, for IIS to forward networkmonitor.<domain> to
+	MetricsAuto      bool                  `json:"metrics_auto"`       // collect server metrics / event logs from every private-IP target (old behaviour); otherwise only targets ticked "Server metrics"
+	MemoryLimitMB    int                   `json:"memory_limit_mb"`    // soft cap for LagSleuth's memory; the garbage collector works harder near it
+	ConfigVersion    int                   `json:"config_version"`     // for one-off upgrades of settings
 }
 
 // TargetMeta is what the board shows next to an IP so people know which service or office it belongs to.
 type TargetMeta struct {
 	Label   string  `json:"label"`
 	Group   string  `json:"group"`
-	AlertMs float64 `json:"alert_ms"` // >0: any reply at or above this many ms counts as a deviation
+	AlertMs float64 `json:"alert_ms"`                 // >0: any reply at or above this many ms counts as a deviation
+	Servers bool    `json:"server_metrics,omitempty"` // a Windows server: also collect its CPU / disk / processes and event logs
 }
 
 func defaultConfig() Config {
 	return Config{
 		Targets: []string{"8.8.8.8", "1.1.1.1"}, IntervalSeconds: 1, TimeoutMs: 1000,
 		BaselineWindow: 300, BaselineMinSamples: 20, DeviationFactor: 3, DeviationMinDeltaMs: 10,
-		HighMs: 0, EventCloseAfter: 5, RetentionDays: 30,
+		HighMs: 0, EventCloseAfter: 5, RetentionDays: 90,
 		RangeBucketsMs:  []int{1, 2, 5, 10, 20, 50, 100, 250, 500},
 		IncidentWindowS: 10, EventLogs: true, EventLogBeforeS: 180, EventLogAfterS: 180,
 		Metrics: true, MetricsIntervalSeconds: 1, MetricsRetentionDays: 7, ProcessIntervalSeconds: 5,
 		Host: "0.0.0.0", Port: 5055, OpenBrowser: true,
 		TargetMeta: map[string]TargetMeta{}, BoardLossPct: 2, BoardStickyS: 300, TLS: true,
 		NormalLearnHours: 24, NormalSpread: 1.5, AlertPings: 3, AlertOfLast: 10,
+		MemoryLimitMB: 300, ConfigVersion: configVersion,
 	}
 }
 
@@ -145,12 +151,28 @@ func loadConfig() {
 	if err == nil {
 		// a config.json from before 1.7 has no "tls" key: keep it on plain HTTP so existing bookmarks still work
 		var keys map[string]json.RawMessage
-		if json.Unmarshal(b, &keys) == nil {
+		keysOK := json.Unmarshal(b, &keys) == nil
+		if keysOK {
 			if _, ok := keys["tls"]; !ok {
 				cfg.TLS = false
 			}
+			// before per-target "Server metrics", every private-IP target was polled for metrics. Keep that
+			// for configs from the original investigation tool (no target_meta); the board doesn't need it.
+			if _, ok := keys["metrics_auto"]; !ok {
+				_, board := keys["target_meta"]
+				cfg.MetricsAuto = !board
+			}
 		}
-		if err := json.Unmarshal(b, &cfg); err != nil {
+		if err := json.Unmarshal(b, &cfg); err == nil && keysOK {
+			if _, ok := keys["config_version"]; !ok {
+				cfg.ConfigVersion = 1
+			}
+			// config_version 2: history is kept for 3 months by default instead of 30 days
+			if cfg.ConfigVersion < 2 && cfg.RetentionDays == 30 {
+				cfg.RetentionDays = 90
+			}
+			cfg.ConfigVersion = configVersion
+		} else if err != nil {
 			// never overwrite a hand-edited file that has a typo: that would throw away the targets.
 			// Run on defaults, keep the file as it is, and say where the mistake is.
 			cfgError = describeJSONError(b, err)
@@ -170,6 +192,20 @@ func loadConfig() {
 
 // cfgError is set when config.json could not be read; saving is then disabled so the file isn't lost.
 var cfgError string
+
+const configVersion = 2
+
+// serverMetricsFor: collect CPU / disk / processes and event logs from this target (a Windows server)?
+// Each such target costs an OS thread and a remote performance-counter connection, so on a board of
+// switches, firewalls and routers it is opt-in per target ("Server metrics" in Edit targets).
+func serverMetricsFor(t string) bool {
+	if !logEligible(t) {
+		return false
+	}
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	return cfg.MetricsAuto || cfg.TargetMeta[t].Servers
+}
 
 func describeJSONError(b []byte, err error) string {
 	var se *json.SyntaxError
@@ -357,7 +393,9 @@ func scanFile(path string, start, end float64, buf []byte, fn func(Sample)) {
 	// record past `end` therefore doesn't stop the scan; only a long run of them does (an hour of pings).
 	const chunk = 4096
 	const pastEndRun = 3600
-	block := make([]byte, chunk*recSize)
+	bp := scanBufs.Get().(*[]byte)
+	defer scanBufs.Put(bp)
+	block := *bp
 	run := 0
 	for i := lo; i < n; i += chunk {
 		cnt := n - i
@@ -1630,6 +1668,7 @@ func main() {
 	uninstall := flag.Bool("uninstall", false, "stop and remove the LagSleuth Windows service")
 	asService := flag.Bool("service", false, "run under the Windows service manager (used by -install)")
 	title := flag.String("title", "", `board title shown instead of "LagSleuth" (saved to config.json), e.g. -title "Network Monitor"`)
+	proxyPort := flag.Int("proxy-port", -1, "plain-HTTP port on 127.0.0.1 for IIS to forward to (saved; 0 turns it off), e.g. -proxy-port 8096")
 	flag.Parse()
 	titleGiven := false
 	flag.Visit(func(f *flag.Flag) { titleGiven = titleGiven || f.Name == "title" })
@@ -1643,6 +1682,17 @@ func main() {
 	loadConfig()
 	if *portFlag > 0 {
 		cfg.Port = *portFlag
+	}
+	if *proxyPort >= 0 && !*asService {
+		if cfgError != "" {
+			fmt.Println("Proxy port not saved: config.json has an error (" + cfgError + "). Fix it first.")
+			os.Exit(1)
+		}
+		cfgMu.Lock()
+		cfg.ProxyPort = *proxyPort
+		saveConfig()
+		cfgMu.Unlock()
+		fmt.Printf("Proxy port set to %d (plain HTTP on 127.0.0.1 only; 0 = off)\n", *proxyPort)
 	}
 	if titleGiven && !*asService {
 		if cfgError != "" {
@@ -1662,6 +1712,9 @@ func main() {
 		os.Exit(installService(*portFlag))
 	case *uninstall:
 		os.Exit(uninstallService())
+	case (titleGiven || *proxyPort >= 0) && !*asService:
+		// settings only (e.g. from Add-IISSite.ps1 while the service is stopped): saved, nothing to run
+		os.Exit(0)
 	}
 	if *asService {
 		if err := runAsService(func() { startServer(true) }, func() { clearCreds(); flushEvents() }); err != nil {
@@ -1683,6 +1736,7 @@ func shutdown() {
 var serviceMode bool
 
 func startServer(noBrowser bool) {
+	applyMemoryLimit()
 	loadEvents()
 	loadStalls()
 	loadLogs()
@@ -1719,6 +1773,8 @@ func startServer(noBrowser bool) {
 	go metricsHousekeeping()
 	go sessionSweeper()
 	go normalLearner()
+	go tidyLoop()
+	startProxyListener()
 
 	scheme := "http"
 	if cfg.TLS {
@@ -1760,3 +1816,6 @@ func flushEvents() {
 		os.Rename(tmp, eventsPath())
 	}
 }
+
+// scanBufs reuses the 53 KB read buffers: the board reads every target's history every few seconds.
+var scanBufs = sync.Pool{New: func() any { b := make([]byte, 4096*recSize); return &b }}

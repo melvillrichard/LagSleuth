@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -113,9 +114,33 @@ func diagRoutes(mux *http.ServeMux) {
 			for _, x := range targetList() {
 				list = append(list, diagTarget(x))
 			}
-			writeJSON(w, list)
+			writeJSON(w, map[string]any{"memory": memoryStats(), "targets": list})
 			return
 		}
 		writeJSON(w, diagTarget(t))
 	})
+}
+
+// memoryStats: how much memory LagSleuth is using and on what, for /api/diag and /api/health.
+func memoryStats() map[string]any {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	mb := func(b uint64) float64 { return math.Round(float64(b)/(1<<20)*10) / 10 }
+	monitorsMu.Lock()
+	nmon := len(monitors)
+	monitorsMu.Unlock()
+	collectorsMu.Lock()
+	ncol := len(collectors)
+	collectorsMu.Unlock()
+	eventsMu.Lock()
+	nev := len(events)
+	eventsMu.Unlock()
+	cfgMu.Lock()
+	limit := cfg.MemoryLimitMB
+	cfgMu.Unlock()
+	return map[string]any{
+		"in_use_mb": mb(ms.HeapInuse + ms.StackInuse), "from_windows_mb": mb(ms.Sys - ms.HeapReleased),
+		"limit_mb": limit, "goroutines": runtime.NumGoroutine(), "gc_runs": ms.NumGC,
+		"targets_pinging": nmon, "server_metric_collectors": ncol, "deviation_events_in_memory": nev,
+	}
 }

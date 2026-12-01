@@ -1,4 +1,4 @@
-LagSleuth 1.7 - multi-host ping monitor
+LagSleuth 1.8 - multi-host ping monitor
 =======================================
 
 Runs on any Windows 10 / 11 or Windows Server 2016+ machine.
@@ -106,6 +106,11 @@ EDIT TARGETS (signed in as admin)
   stop monitoring (history is kept until it ages out).
   Alert ms (optional): any reply at or above it counts as a problem, whatever
   the target's normal is. Blank = judged against its own normal.
+  Server (tick box): only for Windows servers you also want CPU, disk, busiest
+  processes and event logs from (Investigate page). Leave it off for
+  switches, firewalls, routers, DNS and anything outside: each ticked server
+  keeps a remote performance-counter connection open, which is what used to
+  make LagSleuth large with many targets. Pinging works the same either way.
   Bulk import, one per line (comma or tab separated):
     host, label, group, alert ms
     203.0.113.1, Core router, Datacentre
@@ -152,6 +157,29 @@ SERVER INSTALL (Windows service)
   Credentials for event logs (below) can't be entered while it runs as a
   service unless you open the board on the server itself at https://localhost:5055.
 
+OFFICE NETWORK: https://networkmonitor.<domain>
+  To give it its own address like other IIS sites on the server (no port
+  number), with IIS on the same server:
+  1. Install the two free IIS add-ons if the server doesn't have them yet:
+     URL Rewrite 2.1, then Application Request Routing 3.0 (iis.net).
+  2. In an Administrator PowerShell on the server:
+       powershell -ExecutionPolicy Bypass -File D:\LagSleuth\Add-IISSite.ps1
+     (Add-IISSite.ps1 is in the release zip next to the exe; deploy\ in source.)
+     It asks for the address (default networkmonitor.<domain>), then:
+     - turns on LagSleuth's proxy port: plain HTTP on 127.0.0.1:8096 only,
+       which nothing else on the network can reach (-ProxyPort to change)
+     - makes the IIS site and app pool (named after the board title) with a
+       rule that sends http to https and forwards everything to LagSleuth
+     - makes a certificate for the address, binds it, and saves it as
+       D:\LagSleuth\networkmonitor.cer
+     - opens 80/443 for the Domain and Private networks, and checks the site
+  3. Add a DNS record: networkmonitor.<domain> -> the server.
+  4. Push networkmonitor.cer to office PCs with Intune as a Trusted Root
+     certificate, so browsers show it as secure.
+  Everyone through IIS counts as an office PC: they can view, and changes
+  still need the admin sign-in. The old https://<server>:8095 address keeps
+  working. To undo: Add-IISSite.ps1 -Remove.
+
 WHICH EXE?
   LagSleuth.exe                      normal 64-bit Windows (almost every PC/server)
   other-builds\LagSleuth-32bit.exe   old 32-bit Windows 10
@@ -168,7 +196,20 @@ WHERE THINGS ARE SAVED
   config.json and a data\ folder are created next to LagSleuth.exe.
   If that folder is read-only (e.g. Program Files), they go to
   %LOCALAPPDATA%\LagSleuth instead. The console window shows which.
-  Samples are kept for 30 days (retention_days).
+  Everything is kept for 3 months (retention_days, 90) and then deleted by
+  itself: ping history, the deviation and incident lists, event logs read for
+  incidents, the audit log. Server metrics and processes are kept 7 days
+  (metrics_retention_days). The service log lagsleuth.log moves to
+  lagsleuth.log.1 at 10 MB, so the two never pass ~20 MB.
+  Rough disk use: about 1.1 MB per target per day of ping history, so
+  100 targets x 90 days is about 10 GB.
+
+MEMORY
+  Ping history is written straight to the data folder; only the last 10
+  minutes per target are kept in memory, and the board reads graphs from disk.
+  memory_limit_mb (default 300) is a soft cap: near it LagSleuth frees memory
+  harder, and it hands unused memory back to Windows every hour. 300 targets
+  use about 75 MB. Live figures: https://<server>:<port>/api/diag ("memory").
 
 COMMAND LINE OPTIONS
   LagSleuth.exe -port 8080         use a different port
@@ -348,7 +389,12 @@ config.json SETTINGS (edit, then restart LagSleuth)
   deviation_min_delta_ms   10
   high_ms                  0      0 = off
   event_close_after        5
-  retention_days           30
+  retention_days           90     days of history kept (3 months); older is deleted
+  memory_limit_mb          300    soft memory cap
+  metrics_auto             false  true = read metrics from every private-IP target
+                                  (the original behaviour; off for the board, where
+                                  only targets ticked "Server" are read)
+  proxy_port               0      plain HTTP on 127.0.0.1 for IIS (Add-IISSite.ps1)
   range_buckets_ms         bucket edges for the "Ranges" pie view
   incident_window_s        10     slow spells starting this close together form one incident
   event_logs               true   collect Windows event logs around incidents

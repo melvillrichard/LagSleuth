@@ -11,6 +11,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -164,6 +166,9 @@ func sessionSweeper() {
 }
 
 func remoteIP(r *http.Request) string {
+	if viaProxy(r) {
+		return proxyClientIP(r)
+	}
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -172,6 +177,9 @@ func remoteIP(r *http.Request) string {
 }
 
 func isLoopbackReq(r *http.Request) bool {
+	if viaProxy(r) {
+		return false
+	}
 	ip := net.ParseIP(remoteIP(r))
 	return ip != nil && ip.IsLoopback()
 }
@@ -305,7 +313,7 @@ func authRoutes(mux *http.ServeMux) {
 		delete(fails, ip)
 		sessMu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: newSession(), Path: "/", HttpOnly: true,
-			Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+			Secure: r.TLS != nil || viaProxy(r), SameSite: http.SameSiteStrictMode})
 		auditf(r, "signed in")
 		writeJSON(w, map[string]any{"ok": true, "user": acct.User})
 	})
@@ -317,7 +325,7 @@ func authRoutes(mux *http.ServeMux) {
 			sessMu.Unlock()
 		}
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
-			Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+			Secure: r.TLS != nil || viaProxy(r), SameSite: http.SameSiteStrictMode})
 		writeJSON(w, map[string]any{"ok": true})
 	})
 }
@@ -355,4 +363,55 @@ func setAdminPasswordCLI(user string) int {
 	}
 	fmt.Printf("Saved. Sign in on the board with user %q. A running LagSleuth picks it up at the next sign-in.\n", user)
 	return 0
+}
+
+// ---------------------------------------------------------------------------- behind IIS
+
+type proxyKey struct{}
+
+// viaProxyHandler marks requests that came in on the proxy port (IIS forwarding networkmonitor.<domain>).
+// They arrive from 127.0.0.1 but are really from office PCs, so they never count as "on the server".
+func viaProxyHandler(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyKey{}, true)))
+	})
+}
+
+func viaProxy(r *http.Request) bool { v, _ := r.Context().Value(proxyKey{}).(bool); return v }
+
+// proxyClientIP is the office PC's address from IIS's X-Forwarded-For ("1.2.3.4" or "1.2.3.4:5678";
+// IIS appends, so the last entry is the one IIS itself saw).
+func proxyClientIP(r *http.Request) string {
+	xff := r.Header.Get("X-Forwarded-For")
+	if xff == "" {
+		return "via-proxy"
+	}
+	parts := strings.Split(xff, ",")
+	v := strings.TrimSpace(parts[len(parts)-1])
+	if h, _, err := net.SplitHostPort(v); err == nil {
+		v = h
+	}
+	v = strings.Trim(v, "[]")
+	if net.ParseIP(v) == nil {
+		return "via-proxy"
+	}
+	return v
+}
+
+// startProxyListener serves the same site as plain HTTP on 127.0.0.1:<proxy_port>, for IIS to forward
+// https://networkmonitor.<domain> to. Loopback only: nothing else on the network can reach it.
+func startProxyListener() {
+	cfgMu.Lock()
+	port := cfg.ProxyPort
+	cfgMu.Unlock()
+	if port <= 0 {
+		return
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		log.Printf("proxy port %d: %v", port, err)
+		return
+	}
+	srv := &http.Server{Handler: viaProxyHandler(routes()), ReadHeaderTimeout: 10 * time.Second}
+	go srv.Serve(ln)
 }

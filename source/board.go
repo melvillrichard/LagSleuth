@@ -5,6 +5,7 @@ package main
 // as one.
 
 import (
+	"encoding/json"
 	"math"
 	"net/http"
 	"sort"
@@ -48,7 +49,7 @@ type boardRow struct {
 	Stats     boardStats     `json:"stats"`
 	// points: [bucket start ts, min, avg, max, pings, timeouts, deviating]; min/avg/max are null when every
 	// ping in the bucket timed out
-	Points [][7]*float64 `json:"points"`
+	Points []point `json:"points"`
 }
 
 // monitorStatus works out a target's board status from its live monitor.
@@ -118,7 +119,7 @@ func boardBucket(span float64, width int) float64 {
 }
 
 // windowSeries scans one target's history into fixed-size buckets plus window statistics.
-func windowSeries(target string, start, end, size float64) ([][7]*float64, boardStats) {
+func windowSeries(target string, start, end, size float64) ([]point, boardStats) {
 	var st boardStats
 	nb := int(math.Ceil((end - start) / size))
 	first := math.Floor(start/size) * size
@@ -185,31 +186,59 @@ func windowSeries(target string, start, end, size float64) ([][7]*float64, board
 			}
 		}
 	}
-	pts := make([][7]*float64, 0, nb)
+	pts := make([]point, 0, nb)
+	nan := math.NaN()
 	for i, b := range bs {
 		if b.n == 0 {
 			continue
 		}
-		p := [7]*float64{fptr(first + float64(i)*size), nil, nil, nil, fptr(float64(b.n)), fptr(float64(b.to)), fptr(float64(b.d))}
+		p := point{first + float64(i)*size, nan, nan, nan, float64(b.n), float64(b.to), float64(b.d)}
 		if b.ok > 0 {
-			p[1], p[2], p[3] = fptr(b.min), fptr(b.sum/float64(b.ok)), fptr(b.max)
+			p[1], p[2], p[3] = b.min, b.sum/float64(b.ok), b.max
 		}
 		pts = append(pts, p)
 	}
 	return pts, st
 }
 
+// point is one graph slot: [start ts, min, avg, max, pings, timeouts, deviating]. NaN = null (every ping in
+// the slot timed out). A flat array keeps a board of hundreds of targets to one allocation per row.
+type point [7]float64
+
+func (p point) MarshalJSON() ([]byte, error) {
+	b := make([]byte, 0, 64)
+	b = append(b, '[')
+	for i, v := range p {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		switch {
+		case math.IsNaN(v) || math.IsInf(v, 0):
+			b = append(b, "null"...)
+		case i == 0:
+			b = strconv.AppendFloat(b, v, 'f', -1, 64)
+		default: // ms to 0.01 is plenty and keeps the reply small
+			b = strconv.AppendFloat(b, math.Round(v*100)/100, 'f', -1, 64)
+		}
+	}
+	return append(b, ']'), nil
+}
+
+// The board is cached as finished JSON for a couple of seconds, so many viewers cost one build. Only a few
+// views are kept (each wall screen / browser asks for one), oldest dropped first.
 var (
 	boardCacheMu sync.Mutex
 	boardCache   = map[string]boardCached{}
 )
 
+const boardCacheMax = 6
+
 type boardCached struct {
 	at   time.Time
-	data map[string]any
+	data []byte
 }
 
-func boardAPI(span float64, width int) map[string]any {
+func boardAPI(span float64, width int) []byte {
 	key := strconv.FormatFloat(span, 'f', 0, 64) + "/" + strconv.Itoa(width)
 	boardCacheMu.Lock()
 	defer boardCacheMu.Unlock() // also serialises concurrent rebuilds of the same view
@@ -258,15 +287,22 @@ func boardAPI(span float64, width int) map[string]any {
 		}(i, ti)
 	}
 	wg.Wait()
-	out := map[string]any{"now": now, "start": start, "end": now, "bucket_s": size, "targets": rows,
-		"loss_pct": lossPct, "sticky_s": sticky, "version": version}
+	out, _ := json.Marshal(map[string]any{"now": now, "start": start, "end": now, "bucket_s": size, "targets": rows,
+		"loss_pct": lossPct, "sticky_s": sticky, "version": version})
 	boardCache[key] = boardCached{time.Now(), out}
-	if len(boardCache) > 32 {
+	for k, c := range boardCache {
+		if time.Since(c.at) > time.Minute {
+			delete(boardCache, k)
+		}
+	}
+	for len(boardCache) > boardCacheMax {
+		oldest := ""
 		for k, c := range boardCache {
-			if time.Since(c.at) > time.Minute {
-				delete(boardCache, k)
+			if oldest == "" || c.at.Before(boardCache[oldest].at) {
+				oldest = k
 			}
 		}
+		delete(boardCache, oldest)
 	}
 	return out
 }
@@ -283,6 +319,9 @@ func boardRoutes(mux *http.ServeMux) {
 		width = min(max(width, 60), 1500)
 		// round the width so slightly different window sizes share the cache
 		width = width / 50 * 50
-		writeJSON(w, boardAPI(span, width))
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-LagSleuth-Time", strconv.FormatFloat(float64(time.Now().UnixMilli())/1000, 'f', 3, 64))
+		w.Write(boardAPI(span, width))
 	})
 }

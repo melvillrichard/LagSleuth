@@ -79,7 +79,12 @@ func learnNormal(target string, now float64) *learnedNormal {
 	return learnNormalFrom(hist, n, math.Round((now-first)/360)/10, spread, minDelta)
 }
 
+// learnSem: at start-up every target learns at once; two at a time keeps that from reading all histories together.
+var learnSem = make(chan struct{}, 2)
+
 func (m *Monitor) learn() {
+	learnSem <- struct{}{}
+	defer func() { <-learnSem }()
 	l := learnNormal(m.target, float64(time.Now().Unix()))
 	m.mu.Lock()
 	m.learned = l
@@ -88,14 +93,23 @@ func (m *Monitor) learn() {
 }
 
 func normalLearner() {
-	for range time.Tick(10 * time.Minute) {
+	for {
 		monitorsMu.Lock()
 		ms := make([]*Monitor, 0, len(monitors))
 		for _, m := range monitors {
 			ms = append(ms, m)
 		}
 		monitorsMu.Unlock()
+		// spread the 24 h re-reads over the 10 minutes instead of all at once (many targets = one big spike)
+		gap := 10 * time.Minute
+		if len(ms) > 0 {
+			gap /= time.Duration(len(ms))
+		}
+		if len(ms) == 0 {
+			time.Sleep(gap)
+		}
 		for _, m := range ms {
+			time.Sleep(gap)
 			m.learn()
 		}
 	}

@@ -197,6 +197,7 @@
   .etab th { text-align: left; color: var(--muted); font-weight: 400; padding: .3rem .45rem; font-size: .85rem; }
   .etab td { padding: .2rem .45rem; border-top: 1px solid var(--grid); }
   .etab td input { width: 100%; padding: .2rem .5rem; }
+  .etab td input[type=checkbox] { width: auto; accent-color: var(--good); transform: scale(1.2); }
   .etab td.ip { font-family: var(--mono); font-size: .9rem; white-space: nowrap; }
   .etab .handle { cursor: grab; color: var(--muted); padding: 0 .3rem; user-select: none; }
   .etab tr.dragging { opacity: .4; }
@@ -964,12 +965,13 @@ async function openEdit() {
   try { list = await api('/api/targets/meta'); } catch (e) { $('editErr').textContent = e.message; return; }
   const groups = [...new Set(list.map(t => t.group).filter(Boolean))].sort();
   $('groupList').innerHTML = groups.map(g => `<option value="${esc(g)}">`).join('');
-  $('etab').innerHTML = `<tr><th></th><th>Host / IP</th><th>Label</th><th>Group</th><th style="width:6.5rem">Alert ms</th><th></th></tr>` +
+  $('etab').innerHTML = `<tr><th></th><th>Host / IP</th><th>Label</th><th>Group</th><th style="width:6.5rem">Alert ms</th><th title="A Windows server: also read its CPU, disk, top processes and event logs (Investigate page). Leave off for switches, firewalls, routers and anything outside - each ticked server costs some memory and a remote connection.">Server</th><th></th></tr>` +
     list.map(t => `<tr draggable="true" data-t="${esc(t.target)}">
       <td class="handle" title="Drag to reorder">⋮⋮</td><td class="ip">${esc(t.target)}</td>
       <td><input data-k="label" value="${esc(t.label)}" maxlength="80" aria-label="Label for ${esc(t.target)}"></td>
       <td><input data-k="group" value="${esc(t.group)}" list="groupList" maxlength="60" aria-label="Group for ${esc(t.target)}"></td>
       <td><input data-k="alert_ms" type="number" min="0" value="${t.alert_ms || ''}" placeholder="auto" aria-label="Alert ms for ${esc(t.target)}"></td>
+      <td style="text-align:center"><input data-k="server_metrics" type="checkbox" ${t.server_metrics ? 'checked' : ''} aria-label="Read server metrics and event logs from ${esc(t.target)}"></td>
       <td><button class="btn danger" data-del title="Stop monitoring ${esc(t.target)} (its history is kept until it ages out)">Remove</button></td></tr>`).join('');
 }
 function needSignIn(err) {
@@ -979,7 +981,7 @@ $('etab').addEventListener('change', async e => {
   const inp = e.target.closest('input'); if (!inp) return;
   const tr = inp.closest('tr');
   const body = { label: tr.querySelector('[data-k=label]').value, group: tr.querySelector('[data-k=group]').value,
-    alert_ms: +tr.querySelector('[data-k=alert_ms]').value || 0 };
+    alert_ms: +tr.querySelector('[data-k=alert_ms]').value || 0, server_metrics: tr.querySelector('[data-k=server_metrics]').checked };
   try {
     await api('/api/targets/' + encodeURIComponent(tr.dataset.t), { method: 'PUT', body: JSON.stringify(body) });
     tr.classList.add('saved'); setTimeout(() => tr.classList.remove('saved'), 900);

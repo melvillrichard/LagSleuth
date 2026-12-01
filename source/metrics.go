@@ -177,6 +177,7 @@ func metricsHousekeeping() {
 		if days <= 0 {
 			days = 7
 		}
+		days = min(days, retentionDays()) // never keep more than the overall retention
 		cutoff := time.Now().AddDate(0, 0, -days-1)
 		for _, sub := range []string{"metrics", "processes"} {
 			root := filepath.Join(dataDir, sub)
@@ -257,7 +258,7 @@ func metricsManager() {
 		if metricsEnabled() {
 			want[metricLocal] = true
 			for _, t := range targetList() {
-				if logEligible(t) {
+				if serverMetricsFor(t) {
 					want[t] = true
 				}
 			}
@@ -593,7 +594,7 @@ type hostSeries struct {
 func allMetricSeries(start, end float64, maxPts int, idx []int) map[string]hostSeries {
 	hosts := []string{metricLocal}
 	for _, t := range targetList() {
-		if logEligible(t) {
+		if serverMetricsFor(t) {
 			hosts = append(hosts, t)
 		}
 	}

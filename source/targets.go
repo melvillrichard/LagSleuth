@@ -16,6 +16,7 @@ type targetInfo struct {
 	Label   string  `json:"label"`
 	Group   string  `json:"group"`
 	AlertMs float64 `json:"alert_ms"`
+	Servers bool    `json:"server_metrics"`
 }
 
 func targetInfos() []targetInfo {
@@ -24,7 +25,7 @@ func targetInfos() []targetInfo {
 	out := make([]targetInfo, 0, len(cfg.Targets))
 	for _, t := range cfg.Targets {
 		m := cfg.TargetMeta[t]
-		out = append(out, targetInfo{t, m.Label, m.Group, m.AlertMs})
+		out = append(out, targetInfo{t, m.Label, m.Group, m.AlertMs, m.Servers})
 	}
 	return out
 }
@@ -63,7 +64,7 @@ func addTargets(items []targetInfo) []string {
 			added = append(added, it.Target)
 		}
 		m := cfg.TargetMeta[it.Target]
-		n := cleanMeta(TargetMeta{it.Label, it.Group, it.AlertMs})
+		n := cleanMeta(TargetMeta{Label: it.Label, Group: it.Group, AlertMs: it.AlertMs, Servers: it.Servers})
 		if n.Label != "" {
 			m.Label = n.Label
 		}
@@ -72,6 +73,9 @@ func addTargets(items []targetInfo) []string {
 		}
 		if n.AlertMs > 0 {
 			m.AlertMs = n.AlertMs
+		}
+		if n.Servers {
+			m.Servers = true
 		}
 		if m != (TargetMeta{}) {
 			cfg.TargetMeta[it.Target] = m
@@ -172,7 +176,7 @@ func targetRoutes(mux *http.ServeMux) {
 		}
 		items := make([]targetInfo, len(hosts))
 		for i, h := range hosts {
-			items[i] = targetInfo{h, body.Label, body.Group, body.AlertMs}
+			items[i] = targetInfo{h, body.Label, body.Group, body.AlertMs, false}
 		}
 		addTargets(items)
 		auditf(r, "added %s", strings.Join(hosts, ", "))
