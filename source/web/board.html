@@ -225,6 +225,9 @@
   /* nothing floats on the wall screen: the top bar and column headings stay put (never drawn over rows,
      even if someone zooms the browser and the page has to scroll) */
   .kiosk header, .kiosk .axisrow { position: static; background: transparent; backdrop-filter: none; }
+  /* rows that don't fit just run off the bottom: no scrollbar on the wall */
+  .kiosk, .kiosk body { scrollbar-width: none; overflow-x: hidden; }
+  .kiosk ::-webkit-scrollbar { display: none; }
   .kiosk .rows { background: rgba(20,30,51,.82); }
   :root[data-theme="light"].kiosk body { background: var(--page); }
   :root[data-theme="light"].kiosk .rows { background: var(--surface); }
@@ -770,17 +773,10 @@ function render() {
   else if (!visible.length) empty.textContent = 'No targets match the filter.';
 }
 
-// TV mode: every target on screen without scrolling. Graph height shrinks to fit; if rows would get too
-// thin, the groups go into two columns.
-// Text and graphs shrink together (one root font size), so rows keep their proportions. Spare height then
-// goes to taller graphs.
-//
-// Layout choice: 1, 2 or 3 columns, whichever allows the biggest text (preferring fewer columns when the
-// text would be nearly as big), with compact graphs while choosing. Text never goes below TV_MIN_FONT:
-// if the list is too long even then, the page scrolls (headers don't float, so nothing overlaps).
-// Measuring is expensive, so the choice is kept until the screen size or the number of rows changes.
-const TV_MIN_FONT = 12;
-let tvFit = { key: '', font: 0, cols: 1, gh: 3.6 };
+// TV mode: one row per target in a single column, at a fixed text size set by the screen (about 18 px on
+// 1080p) - nothing is squeezed to fit. Problems sit at the top in Needs attention; healthy targets further
+// down may run off the bottom of the screen, which is fine: the broken ones are what matters.
+// &cols=2 or &cols=3 in the address splits the groups into columns instead (Needs attention stays full width).
 const setFont = px => { root.style.fontSize = px.toFixed(2) + 'px'; };
 function setCols(n) {
   root.classList.toggle('two', n >= 2);
@@ -811,52 +807,10 @@ function distributeGroups(n) {
   }
 }
 function fitScreen() {
-  // re-measure when the screen size or the number of rows in any section changes (e.g. targets moving into
-  // Needs attention changes the layout even though the total stays the same)
-  const key = [innerWidth, innerHeight, params.get('cols'),
-    ...[...document.querySelectorAll('#groups > section.grp:not([hidden])')].map(s => s.querySelectorAll('.row').length)].join('/');
-  if (key === tvFit.key) {   // same screen, same rows: re-apply the last result without measuring again
-    setCols(tvFit.cols); setFont(tvFit.font); root.style.setProperty('--gh', tvFit.gh + 'rem');
-    return;
-  }
-  fitFont();
-  const fits = () => document.documentElement.scrollHeight <= innerHeight + 1;
-  let lo = 2.4, hi = 9;
-  root.style.setProperty('--gh', hi + 'rem');
-  if (!fits()) {
-    for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; root.style.setProperty('--gh', mid + 'rem'); if (fits()) lo = mid; else hi = mid; }
-    root.style.setProperty('--gh', lo + 'rem');
-  } else lo = hi;
-  tvFit = { key, font: parseFloat(root.style.fontSize), cols: root.classList.contains('three') ? 3 : root.classList.contains('two') ? 2 : 1, gh: lo };
-}
-function fitFont() {
-  const base = kioskBase();
-  const rem = () => parseFloat(root.style.fontSize) || 14;
-  // fits = no vertical scrolling, and every graph keeps a usable width
-  const fits = () => {
-    if (document.documentElement.scrollHeight > innerHeight + 1) return false;
-    const cv = document.querySelector('.row canvas');
-    return !cv || cv.getBoundingClientRect().width >= 9 * rem();
-  };
-  // largest font (TV_MIN_FONT..base) at which n columns fit, with compact graphs; 0 if not even the minimum fits
-  const best = n => {
-    setCols(n);
-    root.style.setProperty('--gh', '2.4rem');
-    setFont(base); if (fits()) return base;
-    setFont(TV_MIN_FONT); if (!fits()) return 0;
-    let lo = TV_MIN_FONT, hi = base;
-    for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; setFont(mid); if (fits()) lo = mid; else hi = mid; }
-    return lo;
-  };
-  const forced = +params.get('cols');
-  const options = forced >= 1 && forced <= 3 ? [forced] : innerWidth >= 1400 ? [1, 2, 3] : innerWidth >= 900 ? [1, 2] : [1];
-  const results = options.map(n => ({ n, font: best(n) }));
-  const top = Math.max(...results.map(r => r.font));
-  // nothing fits even at the minimum: use the most columns at the minimum size (the page scrolls a little)
-  let pick = top > 0 ? results.find(r => r.font >= top * 0.9) : { n: options[options.length - 1], font: TV_MIN_FONT };
-  setCols(pick.n);
-  root.style.setProperty('--gh', '2.4rem');
-  setFont(pick.font);
+  const n = +params.get('cols');
+  setCols(n === 2 || n === 3 ? n : 1);
+  setFont(kioskBase());
+  root.style.setProperty('--gh', '3.6rem');
 }
 
 // ------------------------------------------------------------------ graph

@@ -115,8 +115,8 @@ func normalLearner() {
 	}
 }
 
-// sustained: enough of the last pings were out of normal (or lost) that the board shows the target in alert.
-// Call with m.mu held.
+// sustained: enough of the last pings were out of normal (or lost) to count as "out of normal right now".
+// The board only turns red once that has lasted alert_after_s (alert.go). Call with m.mu held.
 func (m *Monitor) sustained() bool {
 	need, of := alertRule()
 	n, dev := len(m.recent), 0
@@ -137,23 +137,4 @@ func alertRule() (need, of int) {
 		of = need
 	}
 	return need, of
-}
-
-// lastSustained finds the last time in rec when the alert rule was met (0 if never), so a restart doesn't
-// forget that a target was in alert a minute ago.
-func lastSustained(rec []Sample) float64 {
-	need, of := alertRule()
-	dev, last := 0, 0.0
-	for i, s := range rec {
-		if s.Dev {
-			dev++
-		}
-		if i >= of && rec[i-of].Dev {
-			dev--
-		}
-		if dev >= need {
-			last = s.TS
-		}
-	}
-	return last
 }

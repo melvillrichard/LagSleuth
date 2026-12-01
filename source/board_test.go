@@ -178,7 +178,7 @@ func TestOldConfigLoads(t *testing.T) {
 	if cfg.TLS {
 		t.Error("an existing pre-1.7 config should stay on plain HTTP")
 	}
-	if cfg.TargetMeta == nil || cfg.BoardLossPct != 2 || len(cfg.Targets) != 1 {
+	if cfg.TargetMeta == nil || cfg.BoardLossPct != 0 || cfg.AlertAfterS != 30 || cfg.FlapBreaches != 5 || len(cfg.Targets) != 1 {
 		t.Errorf("defaults not filled: %+v", cfg)
 	}
 	os.Remove(cfgPath)
@@ -202,55 +202,97 @@ func TestBoardStatus(t *testing.T) {
 	cfg = defaultConfig()
 	now := float64(time.Now().Unix())
 	const hi = 500.0 // an out-of-normal reply
-	mk := func(rtts ...float64) *Monitor {
-		m := &Monitor{}
-		for i, r := range rtts {
-			m.recent = append(m.recent, Sample{TS: now - float64(len(rtts)-i), RTT: r, Dev: math.IsNaN(r) || r == hi})
-		}
-		return m
-	}
 	nan := math.NaN()
-	ones := func(n int) []float64 {
+	rep := func(n int, v float64) []float64 {
 		s := make([]float64, n)
 		for i := range s {
-			s[i] = 1
+			s[i] = v
 		}
 		return s
 	}
+	cat := func(parts ...[]float64) []float64 {
+		var out []float64
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	// mk feeds one ping a second, ending now, through the same tracking the live monitor uses
+	mk := func(rtts ...float64) *Monitor {
+		m := &Monitor{}
+		for i, r := range rtts {
+			m.recent = append(m.recent, Sample{TS: now - float64(len(rtts)-1-i), RTT: r, Dev: math.IsNaN(r) || r == hi})
+		}
+		m.replayAlerts()
+		return m
+	}
+	// a flapping pattern: n bursts of 2 slow pings, each followed by 20 normal ones
+	flaps := func(n int) []float64 {
+		var out []float64
+		for i := 0; i < n; i++ {
+			out = append(out, hi, hi)
+			out = append(out, rep(20, 1)...)
+		}
+		return out
+	}
 	cases := []struct {
 		name string
-		m    *Monitor
+		rtts []float64
 		want string
 	}{
-		{"empty", mk(), stWaiting},
-		{"ok", mk(1, 1, 1, 1, 1, 1), stOK},
-		{"down", mk(1, nan, nan, nan, nan, nan), stDown},
-		{"4 lost is loss, not down", mk(1, 1, nan, nan, nan, nan, 1), stAlert},
-		{"one spike stays ok", mk(append(ones(60), 1, hi, 1, 1)...), stOK},
-		{"three slow of the last ten", mk(append(ones(60), hi, 1, hi, 1, hi)...), stAlert},
+		{"empty", nil, stWaiting},
+		{"ok", rep(60, 1), stOK},
+		{"no reply for 10 s: not yet down", cat(rep(60, 1), rep(10, nan)), stOK},
+		{"no reply for 40 s: down", cat(rep(60, 1), rep(40, nan)), stDown},
+		{"one spike stays ok", cat(rep(60, 1), []float64{hi}, rep(5, 1)), stOK},
+		{"slow for 15 s: not yet", cat(rep(60, 1), rep(15, hi)), stOK},
+		{"slow for 40 s: alert", cat(rep(60, 1), rep(40, hi)), stAlert},
+		{"bad spell with good pings mixed in still counts", cat(rep(60, 1), func() []float64 {
+			var o []float64
+			for i := 0; i < 20; i++ {
+				o = append(o, hi, 1)
+			}
+			return o
+		}()), stAlert},
+		{"5 breaches in 10 min: not flapping", cat(rep(30, 1), flaps(5)), stOK},
+		{"6 breaches in 10 min: flapping", cat(rep(30, 1), flaps(6)), stAlert},
+		{"single stray slow pings are not breaches", cat(rep(30, 1), func() []float64 {
+			var o []float64
+			for i := 0; i < 12; i++ {
+				o = append(o, hi)
+				o = append(o, rep(20, 1)...)
+			}
+			return o
+		}()), stOK},
 	}
 	for _, c := range cases {
-		if got, _, _, _ := monitorStatus(c.m, now, 2, 300); got != c.want {
-			t.Errorf("%s: got %s want %s", c.name, got, c.want)
+		if got, why, _, _ := monitorStatus(mk(c.rtts...), now, 0, 300); got != c.want {
+			t.Errorf("%s: got %s (%s) want %s", c.name, got, why, c.want)
 		}
 	}
-	m := mk(ones(30)...)
-	m.lastAlertTS = now - 60
-	if got, _, _, _ := monitorStatus(m, now, 2, 300); got != stRecovering {
+	// recovered: an alert 40 s long that ended 2 minutes ago, then fine; long ago -> ok
+	m := mk(cat(rep(60, 1), rep(40, hi), rep(120, 1))...)
+	if got, _, _, _ := monitorStatus(m, now, 0, 300); got != stRecovering {
 		t.Errorf("recently recovered: %s", got)
 	}
-	m.lastAlertTS = now - 600
-	if got, _, _, _ := monitorStatus(m, now, 2, 300); got != stOK {
+	old := mk(cat(rep(60, 1), rep(40, hi), rep(400, 1))...) // ended 400 s ago, past the 300 s "recovered" time
+	if got, _, _, _ := monitorStatus(old, now, 0, 300); got != stOK {
 		t.Errorf("recovered long ago: %s", got)
 	}
-	// after a restart the history tells when the target was last in alert
-	h := mk(append(append(ones(20), hi, hi, hi), ones(40)...)...)
-	// 3 slow pings at 20-22 keep "3 of the last 10" true until ping 29, as the live check would
-	if got := lastSustained(h.recent); got != h.recent[29].TS {
-		t.Errorf("lastSustained = %v want %v", got, h.recent[29].TS)
+	// the old loss trigger only when configured
+	lossy := mk(cat(rep(60, 1), func() []float64 {
+		var o []float64
+		for i := 0; i < 20; i++ {
+			o = append(o, nan)
+			o = append(o, rep(9, 1)...)
+		}
+		return o
+	}())...)
+	if got, _, _, _ := monitorStatus(lossy, now, 0, 300); got != stOK {
+		t.Errorf("10%% scattered single losses with loss trigger off: %s", got)
 	}
-	if got := lastSustained(mk(append(ones(20), hi)...).recent); got != 0 {
-		t.Errorf("one spike counted as alert: %v", got)
+	if got, _, _, _ := monitorStatus(lossy, now, 5, 300); got != stAlert {
+		t.Errorf("loss trigger set to 5%%: %s", got)
 	}
 }
 
@@ -491,5 +533,22 @@ func TestAuditTrimAndLogRotation(t *testing.T) {
 	b, _ := os.Stat(lp + ".1")
 	if a == nil || b == nil || a.Size() > logRotateBytes || b.Size() > logRotateBytes {
 		t.Errorf("log not rotated: %v %v", a, b)
+	}
+}
+
+func TestConfigUpgradeLossTrigger(t *testing.T) {
+	dataDir = t.TempDir()
+	cfgPath = filepath.Join(dataDir, "config.json")
+	// a 1.8.0 config: version 2, the old 2% loss trigger written out by the old default
+	os.WriteFile(cfgPath, []byte(`{"targets":["10.0.0.1"],"board_loss_pct":2,"config_version":2,"target_meta":{}}`), 0o644)
+	loadConfig()
+	if cfg.BoardLossPct != 0 || cfg.AlertAfterS != 30 || cfg.ConfigVersion != configVersion {
+		t.Errorf("not upgraded: loss %v after %v version %d", cfg.BoardLossPct, cfg.AlertAfterS, cfg.ConfigVersion)
+	}
+	// someone's own value is kept
+	os.WriteFile(cfgPath, []byte(`{"targets":["10.0.0.1"],"board_loss_pct":7,"config_version":2,"target_meta":{}}`), 0o644)
+	loadConfig()
+	if cfg.BoardLossPct != 7 {
+		t.Errorf("own loss trigger lost: %v", cfg.BoardLossPct)
 	}
 }

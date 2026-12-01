@@ -16,12 +16,11 @@ import (
 
 // board statuses, worst first
 const (
-	stDown       = "down"       // the last downPings pings all timed out
-	stAlert      = "alert"      // deviation event open, or loss over the last 5 min >= board_loss_pct
-	stRecovering = "recovering" // was in alert within board_sticky_s
+	stDown       = "down"       // no reply for alert_after_s (see alert.go)
+	stAlert      = "alert"      // out of normal for alert_after_s, or flapping (alert.go); or board_loss_pct if set
+	stRecovering = "recovering" // was Down / Alert within board_sticky_s
 	stOK         = "ok"
 	stWaiting    = "waiting" // no samples yet
-	downPings    = 5
 )
 
 type boardStats struct {
@@ -54,23 +53,10 @@ type boardRow struct {
 
 // monitorStatus works out a target's board status from its live monitor.
 func monitorStatus(m *Monitor, now, lossPct, stickyS float64) (status, reason string, since *float64, loss5m float64) {
+	rules := currentAlertRules()
 	m.mu.Lock()
 	rec := m.recent
 	n := len(rec)
-	allTO := n >= downPings
-	for i := n - 1; i >= 0 && i >= n-downPings; i-- {
-		if !rec[i].timeout() {
-			allTO = false
-		}
-	}
-	var downSince *float64
-	if allTO {
-		i := n - 1
-		for i > 0 && rec[i-1].timeout() {
-			i--
-		}
-		downSince = fptr(rec[i].TS)
-	}
 	var tot, lost int
 	for _, s := range rec {
 		if s.TS >= now-300 {
@@ -80,27 +66,18 @@ func monitorStatus(m *Monitor, now, lossPct, stickyS float64) (status, reason st
 			}
 		}
 	}
-	sustained := m.sustained()
-	lastAlert := m.lastAlertTS
+	st, why, from := m.al.state(now, rules)
+	lastAlert := m.al.lastAlert
 	m.mu.Unlock()
 	if tot > 0 {
 		loss5m = float64(lost) / float64(tot) * 100
 	}
 
-	eventsMu.Lock()
-	var evStart *float64
-	if m.event != nil {
-		evStart = fptr(m.event.StartTS)
-	}
-	eventsMu.Unlock()
-
 	switch {
 	case n == 0:
 		return stWaiting, "no replies yet", nil, 0
-	case allTO:
-		return stDown, "no reply", downSince, loss5m
-	case sustained:
-		return stAlert, "out of normal", evStart, loss5m
+	case st != "":
+		return st, why, fptr(from), loss5m
 	case lossPct > 0 && loss5m >= lossPct:
 		return stAlert, "packet loss " + strconv.FormatFloat(math.Round(loss5m*10)/10, 'f', -1, 64) + "%", nil, loss5m
 	case lastAlert > 0 && now-lastAlert < stickyS:

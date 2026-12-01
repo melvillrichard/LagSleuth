@@ -31,7 +31,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var version = "1.8.2"
+var version = "1.8.3"
 
 // ---------------------------------------------------------------------------- config
 
@@ -65,7 +65,11 @@ type Config struct {
 	NormalLearnHours float64               `json:"normal_learn_hours"` // each target's normal is learned from this much history
 	NormalSpread     float64               `json:"normal_spread"`      // out of normal above max(p95 x this, median + deviation_min_delta_ms)
 	AlertPings       int                   `json:"alert_pings"`        // this many out-of-normal pings…
-	AlertOfLast      int                   `json:"alert_of_last"`      // …among the last N turn a row red (a single spike doesn't)
+	AlertOfLast      int                   `json:"alert_of_last"`      // …among the last N count as "out of normal" right now
+	AlertAfterS      float64               `json:"alert_after_s"`      // Down / Alert only once a problem has lasted this long (30)
+	FlapBreaches     int                   `json:"flap_breaches"`      // …or more than this many separate breaches (5)…
+	FlapWindowS      float64               `json:"flap_window_s"`      // …within this many seconds (600): flapping
+	BreachMinPings   int                   `json:"breach_min_pings"`   // a breach = a burst of at least this many slow / lost pings (2)
 	BoardTitle       string                `json:"board_title"`        // title on the board (default LagSleuth); logo: logo.svg / logo.png in the data folder
 	Admin            *AdminAccount         `json:"admin,omitempty"`    // salted PBKDF2 hash only, set with -set-admin-password
 	TLS              bool                  `json:"tls"`                // serve HTTPS (self-signed cert unless cert_file/key_file)
@@ -95,8 +99,9 @@ func defaultConfig() Config {
 		IncidentWindowS: 10, EventLogs: true, EventLogBeforeS: 180, EventLogAfterS: 180,
 		Metrics: true, MetricsIntervalSeconds: 1, MetricsRetentionDays: 7, ProcessIntervalSeconds: 5,
 		Host: "0.0.0.0", Port: 5055, OpenBrowser: true,
-		TargetMeta: map[string]TargetMeta{}, BoardLossPct: 2, BoardStickyS: 300, TLS: true,
+		TargetMeta: map[string]TargetMeta{}, BoardLossPct: 0, BoardStickyS: 300, TLS: true,
 		NormalLearnHours: 24, NormalSpread: 1.5, AlertPings: 3, AlertOfLast: 10,
+		AlertAfterS: 30, FlapBreaches: 5, FlapWindowS: 600, BreachMinPings: 2,
 		MemoryLimitMB: 300, ConfigVersion: configVersion,
 	}
 }
@@ -171,6 +176,11 @@ func loadConfig() {
 			if cfg.ConfigVersion < 2 && cfg.RetentionDays == 30 {
 				cfg.RetentionDays = 90
 			}
+			// config_version 3: the board alerts on lasting / repeating problems; the old "2% loss in 5 min"
+			// trigger (too sensitive) is off unless someone set their own value
+			if cfg.ConfigVersion < 3 && cfg.BoardLossPct == 2 {
+				cfg.BoardLossPct = 0
+			}
 			cfg.ConfigVersion = configVersion
 		} else if err != nil {
 			// never overwrite a hand-edited file that has a typo: that would throw away the targets.
@@ -193,7 +203,7 @@ func loadConfig() {
 // cfgError is set when config.json could not be read; saving is then disabled so the file isn't lost.
 var cfgError string
 
-const configVersion = 2
+const configVersion = 3
 
 // serverMetricsFor: collect CPU / disk / processes and event logs from this target (a Windows server)?
 // Each such target costs an OS thread and a remote performance-counter connection, so on a board of
@@ -497,7 +507,7 @@ type Monitor struct {
 	normalStreak int
 	alertMs      float64        // per-target hard threshold from TargetMeta (0 = off)
 	learned      *learnedNormal // this target's normal learned from its history (normal.go); nil until enough data
-	lastAlertTS  float64        // last time the board would have shown this target in alert, for "recovered"
+	al           alertState     // Down / Alert / flapping tracking for the board (alert.go)
 }
 
 var (
@@ -517,11 +527,11 @@ func newMonitor(t string) *Monitor {
 	if len(m.recent) > 600 {
 		m.recent = m.recent[len(m.recent)-600:]
 	}
-	m.lastAlertTS = lastSustained(m.recent)
 	if len(m.base) > cfg.BaselineWindow {
 		m.base = m.base[len(m.base)-cfg.BaselineWindow:]
 	}
 	m.updateBaseline()
+	m.replayAlerts()                   // a problem under way before a restart is still known
 	if simulate && m.baseline != nil { // continue the simulation from the stored history's normal
 		simMu.Lock()
 		simBase[t] = *m.baseline
@@ -599,6 +609,7 @@ func (m *Monitor) run() {
 }
 
 func (m *Monitor) record(ts, rtt float64) {
+	rules := currentAlertRules()
 	m.mu.Lock()
 	dev := m.isDeviation(rtt)
 	baseline, threshold := m.baseline, m.threshold
@@ -606,9 +617,7 @@ func (m *Monitor) record(ts, rtt float64) {
 	if len(m.recent) > 600 {
 		m.recent = m.recent[len(m.recent)-600:]
 	}
-	if m.sustained() {
-		m.lastAlertTS = ts
-	}
+	m.track(m.recent[len(m.recent)-1], rules)
 	if !math.IsNaN(rtt) {
 		m.base = append(m.base, rtt)
 		if len(m.base) > cfg.BaselineWindow {

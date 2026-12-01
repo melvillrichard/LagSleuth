@@ -23,6 +23,7 @@ Since 1.7 it also replaces PingPlotter as an always-on NOC board (run as a Windo
   servers or copied from a saved one (`POST /api/credentials` with `hosts` / `from`)
 - `source/targets.go` - target list editing: labels / groups / per-target `alert_ms` (`target_meta` in config), order, bulk import
 - `source/board.go` - `GET /api/board`: per-target status (down / alert / recovering / ok), window stats and bucketed points
+- `source/alert.go` - board status: Down / Alert only after `alert_after_s` (30 s) or flapping (>5 breaches in 10 min); rebuilt from history on start
 - `source/normal.go` - learned normal per target (24 h median / p95 -> out-of-normal limit, re-learned every 10 min) and the
   "3 of the last 10 pings" alert rule; the learned limit replaces the rolling 5-minute baseline once there is 30 min of history
 - `source/auth.go` - admin sign-in: PBKDF2 hash in config (`-set-admin-password`), in-memory sessions, `adminGate`

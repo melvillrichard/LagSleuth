@@ -35,13 +35,22 @@ THE BOARD (https://<server>:5055/)
     the new normal over some hours. It is re-learned every 10 minutes and
     needs 30 minutes of history first ("learning" until then). Alert ms in
     Edit targets sets a fixed limit instead, when it is lower.
-  - Anything out of its normal jumps to NEEDS ATTENTION at the top:
-      Down       the last 5 pings got no reply
-      Alert      3 of the last 10 pings out of normal (alert_pings /
-                 alert_of_last), or 2%+ packet loss in the last 5 minutes
-                 (board_loss_pct). One stray slow ping doesn't do it.
-      Recovered  was in alert within the last 5 minutes (board_sticky_s), so a
-                 flapping target doesn't jump up and down
+  - A target jumps to NEEDS ATTENTION (and turns red, and chimes) only for a
+    problem that lasts or keeps coming back - short blips are ignored:
+      Down       no reply at all for 30 seconds (alert_after_s)
+      Alert      out of normal continuously for 30 seconds (alert_after_s).
+                 "Out of normal" = at least 3 of the last 10 pings slow or lost
+                 (alert_pings / alert_of_last), so one good ping in the middle of
+                 a bad spell doesn't restart the 30 seconds.
+                 Or FLAPPING: more than 5 separate breaches (flap_breaches) in
+                 10 minutes (flap_window_s). A breach is a burst of at least 2
+                 slow or lost pings (breach_min_pings); one stray slow ping never
+                 counts. The row says which: "out of normal for 45 s",
+                 "no reply for 2 min" or "flapping: 6 spikes in 10 min".
+      Recovered  was Down or Alert within the last 5 minutes (board_sticky_s)
+    Before 30 seconds the graph already shows the slow pings in red; only the
+    row's status waits. Optional extra trigger: board_loss_pct (off = 0) turns
+    a target red when that % of pings in the last 5 minutes were lost.
     Everything else is listed by group, in the order set in Edit targets.
   - Graph: green line = average reply time, turning red wherever it goes above
     the dotted amber alert level. Nothing on the board is red unless something
@@ -60,15 +69,12 @@ TV / VIDEO WALL
     https://<server>:5055/?tv=1#span=1800
   (or press the TV mode button; Esc leaves it). TV mode:
   - hides the controls and shows a large clock, "updated Ns ago", and the window
-  - scales text and graphs to the screen and always fits every target without
-    scrolling: one, two or three columns, whichever gives the biggest text
-    (force with &cols=1, &cols=2 or &cols=3). With three columns the status
-    shows as a coloured icon. Needs attention always runs across the full
-    width at the top, so a big incident can't push it off the screen.
-    Text never goes below a readable minimum; if a list is too long even then,
-    the page scrolls a little, and the headings stay put rather than floating
-    over the rows. No need to zoom the browser.
-  - gives spare height to taller graphs
+  - one row per target in a single column, with text sized to the screen
+    (about 18 px on a 1080p TV, larger on 4K) - no need to zoom the browser.
+    Problems are at the top in Needs attention; healthy targets further down
+    may run off the bottom of the screen, which is fine.
+    &cols=2 or &cols=3 in the address splits the groups into columns instead
+    (Needs attention stays full width).
   - hides the mouse pointer after 3 seconds, keeps the screen awake, and
     reloads itself when LagSleuth is upgraded on the server
   - goes red across the top and shows "Not updating" if it loses the server
@@ -419,6 +425,11 @@ config.json SETTINGS (edit, then restart LagSleuth)
   event_close_after        5
   retention_days           90     days of history kept (3 months); older is deleted
   memory_limit_mb          300    soft memory cap
+  alert_after_s            30     Down / Alert only once a problem lasts this long
+  flap_breaches            5      Alert when MORE than this many breaches...
+  flap_window_s            600    ...happen within this many seconds (flapping)
+  breach_min_pings         2      a breach = this many slow / lost pings in a burst
+  board_loss_pct           0      extra trigger: % lost in 5 min (0 = off)
   metrics_auto             false  true = read metrics from every private-IP target
                                   (the original behaviour; off for the board, where
                                   only targets ticked "Server" are read)
