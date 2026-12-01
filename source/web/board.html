@@ -240,6 +240,7 @@
   .kiosk .window-label { display: inline; }
   .window-label { display: none; color: var(--text-2); font-size: 1rem; }
   .kiosk body.hidecursor, .kiosk body.hidecursor * { cursor: none !important; }
+  #pagemask { position: fixed; left: 0; right: 0; bottom: 0; background: var(--page); z-index: 6; pointer-events: none; }
   .kiosk.two .axisrow { display: none; }
   /* 2 or 3 columns: each group goes into the shortest column (distributeGroups); Needs attention spans the
      full width at the top, its rows in the same number of columns, so a big incident never pushes it off
@@ -325,6 +326,7 @@
   </div>
   <div class="empty" id="empty" hidden></div>
 </main>
+<div id="pagemask" hidden></div>
 <div class="tip" id="tip"></div>
 <div class="toast" id="toast"></div>
 
@@ -378,6 +380,7 @@ const SPANS = { 300: '5 minutes', 600: '10 minutes', 1800: '30 minutes', 3600: '
 const root = document.documentElement;
 const params = new URLSearchParams(location.search);
 const kiosk = root.classList.contains('kiosk');
+const pageNo = kiosk && params.has('page') ? Math.max(1, Math.min(9, Math.floor(+params.get('page')) || 1)) : 0;   // see paginate()
 const store = { get(k, d) { try { return localStorage.getItem('lsb.' + k) ?? d; } catch { return d; } },
                 set(k, v) { try { localStorage.setItem('lsb.' + k, v); } catch {} } };
 const state = {
@@ -499,7 +502,9 @@ async function refresh(now) {
       renderStale();
     }
   }
-  state.timer = setTimeout(refresh, pollEvery());
+  // screens showing pages of one board fetch on the same clock tick, so they agree on the order
+  const every = pollEvery();
+  state.timer = setTimeout(refresh, pageNo ? every - Date.now() % every + 250 : every);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
 
@@ -645,6 +650,7 @@ const sound = {
   on: params.get('sound') === '1' || (params.get('sound') !== '0' && store.get('sound', '0') === '1'),
   ctx: null, last: 0, prev: null,
 };
+if (pageNo > 1) sound.on = false;   // with a board over several screens only the first one chimes
 function audioCtx() {
   if (!sound.ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -786,6 +792,7 @@ function render() {
   empty.hidden = visible.length > 0;
   if (!ts.length) empty.innerHTML = state.me.can_edit ? 'No targets yet. Use <b>Edit targets</b> to add some.' : 'No targets yet. Sign in as admin to add some.';
   else if (!visible.length) empty.textContent = 'No targets match the filter.';
+  paginate();
 }
 
 // TV mode: one row per target in a single column, at a fixed text size set by the screen (about 18 px on
@@ -821,9 +828,35 @@ function distributeGroups(n) {
     load[i] += (s.classList.contains('collapsed') ? 0 : s.querySelectorAll('.row').length) + 0.8;
   }
 }
+// &page=1, &page=2, ... : one long board over several screens, one browser window per screen (Windows can't
+// stretch a full-screen window over two monitors). Page 1 is the normal board; page 2 carries on where page 1
+// ends, and so on. Every page starts on a whole row and blanks the part-row at its bottom, so a bezel never
+// cuts through a row. All pages fetch at the same clock tick, so they agree on the order.
+const docTop = el => { let y = 0; for (; el; el = el.offsetParent) y += el.offsetTop; return y; };   // ignores the slide animation
+function paginate() {
+  if (!pageNo) return;
+  const H = innerHeight;
+  const items = [...document.querySelectorAll('#groups .ghead, #groups .row')].filter(el => el.offsetParent)
+    .map(el => { const t = docTop(el); return { t, b: t + el.offsetHeight, head: el.classList.contains('ghead') }; });
+  let start = 0, end = H;
+  for (let p = 1; ; p++) {
+    let i = items.findIndex(it => it.b > start + H + 0.5);          // the first thing that doesn't fit whole
+    if (i > 0 && items[i - 1].head && items[i - 1].t > start) i--;   // don't leave a group heading alone at the bottom
+    const next = i < 0 ? Infinity : Math.max(items[i].t, start + 1); // (a row taller than the screen can't loop)
+    if (p === pageNo) { end = Math.min(start + H, next); break; }
+    if (next === Infinity) { start = end = Infinity; break; }
+    start = next;
+  }
+  document.body.style.paddingBottom = H + 'px';                     // room to scroll the last page fully
+  const mask = $('pagemask');
+  mask.hidden = false;
+  if (start === Infinity) { mask.style.top = '0'; return; }          // nothing left for this screen
+  window.scrollTo(0, start);
+  mask.style.top = Math.max(0, end - start) + 'px';
+}
 function fitScreen() {
   const n = +params.get('cols');
-  setCols(n === 2 || n === 3 ? n : 1);
+  setCols(!pageNo && (n === 2 || n === 3) ? n : 1);
   setFont(kioskBase());
   root.style.setProperty('--gh', '3.6rem');
 }

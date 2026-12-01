@@ -81,6 +81,22 @@ TV / VIDEO WALL
   Add &theme=dark or &theme=light to fix the theme for that screen. Use the
   browser's own full-screen / kiosk mode (e.g. Edge or Chrome with --kiosk).
 
+  One board over two or more screens (e.g. two screens of a video wall, one
+  above the other): Windows makes a window full screen on one monitor only, so
+  use one window per screen. &page=1 is the normal board, &page=2 carries on
+  where page 1 ends, and so on; each screen starts on a whole row, so the bezel
+  never cuts through a row. Only page 1 chimes. Start-WallBoard.ps1 (in deploy\)
+  does all of it on the wall PC - Edge kiosk windows, no address bar or taskbar,
+  reopened if closed, started at sign-in. Run it as the signed-in user:
+    powershell -ExecutionPolicy Bypass -File .\Start-WallBoard.ps1 -List
+      (shows each screen's number: top row left to right, then the next row)
+    powershell -ExecutionPolicy Bypass -File .\Start-WallBoard.ps1 -Url https://<server>/ -Screens 1,4 -Sound -AddToStartup
+      (screen 1 shows page 1, screen 4 page 2; -AddToStartup starts it at sign-in)
+    powershell -ExecutionPolicy Bypass -File .\Start-WallBoard.ps1 -Stop
+      (closes the board windows)
+  The site's certificate must be trusted on the wall PC: a kiosk window cannot
+  click through a certificate warning.
+
 ALERT SOUND
   A short, quiet two-note chime (about a third of a second) when a target newly
   goes red (Alert or Down). It doesn't sound when the page loads, for

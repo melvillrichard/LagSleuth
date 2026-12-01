@@ -31,6 +31,8 @@ Since 1.7 it also replaces PingPlotter as an always-on NOC board (run as a Windo
 - `source/brand.go` - optional company logo (`logo.png` / `logo.svg` in the data folder, never committed) and `board_title`
 - `source/housekeep.go` - memory cap (`memory_limit_mb`), hourly retention of lists and audit log (`retention_days`, 90), rotating service log
 - `source/diag.go` - `GET /api/diag`: memory figures and, per target, live monitor vs history files on disk
+- `deploy/Start-WallBoard.ps1` - wall PC launcher: one Edge kiosk window per screen with `?tv=1&page=N` (board.html
+  `paginate()` continues the board from screen to screen), watchdog, Startup shortcut. Runs on Windows PowerShell 5.1
 - `deploy/Add-IISSite.ps1` - publishes the board through IIS (URL Rewrite + ARR) at its own address; LagSleuth side is
   `proxy_port` (plain HTTP on 127.0.0.1, requests marked `viaProxy` so they never count as local)
 - `source/tls.go` - HTTPS, self-signed cert generated into the data folder unless `cert_file` / `key_file`
@@ -50,7 +52,7 @@ Also build `386` and `arm64` for releases. Bump `var version` in main.go each re
 
 ## Release assets (GitHub Releases, via `gh release create`)
 - `LagSleuth-<version>-windows.zip`: `LagSleuth/LagSleuth.exe` (amd64), `LagSleuth/other-builds/LagSleuth-32bit.exe`
-  and `LagSleuth-ARM64.exe`, `LagSleuth/README.txt`, `LagSleuth/Add-IISSite.ps1` (from `deploy/`), `LagSleuth/source/`. Inside the zip the 64-bit exe stays `LagSleuth.exe`.
+  and `LagSleuth-ARM64.exe`, `LagSleuth/README.txt`, `LagSleuth/Add-IISSite.ps1` and `LagSleuth/Start-WallBoard.ps1` (from `deploy/`), `LagSleuth/source/`. Inside the zip the 64-bit exe stays `LagSleuth.exe`.
 - Standalone exes are uploaded as `LagSleuth-64bit.exe`, `LagSleuth-32bit.exe` and `LagSleuth-ARM64.exe`
   (the 64-bit one is always uploaded with the `-64bit` suffix, never as plain `LagSleuth.exe`).
 
