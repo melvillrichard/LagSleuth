@@ -17,6 +17,8 @@
     5. opens the firewall for 80/443 (Domain and Private networks) and checks the site answers
   Other IIS sites keep working: each site has its own address on the shared ports 80/443.
 
+  -InstallAddOns downloads URL Rewrite 2.1 and ARR 3.0 from download.microsoft.com if they are missing, checks
+  each installer is signed by Microsoft, and installs them silently.
   -Remove takes the IIS site, app pool and proxy port away again (LagSleuth itself keeps running).
 #>
 [CmdletBinding()]
@@ -25,6 +27,7 @@ param(
   [string]$InstallDir,
   [int]$ProxyPort = 8096,
   [string]$ServiceName = 'LagSleuth',
+  [switch]$InstallAddOns,
   [switch]$Remove
 )
 $ErrorActionPreference = 'Stop'
@@ -81,13 +84,46 @@ if ($Remove) {
   exit 0
 }
 
-$haveRewrite = [bool](Get-WebGlobalModule -Name 'RewriteModule' -ErrorAction SilentlyContinue)
-$haveArr = [bool](Get-WebGlobalModule -Name 'ApplicationRequestRouting' -ErrorAction SilentlyContinue)
+function Test-AddOns {
+  $script:haveRewrite = [bool](Get-WebGlobalModule -Name 'RewriteModule' -ErrorAction SilentlyContinue)
+  $script:haveArr = [bool](Get-WebGlobalModule -Name 'ApplicationRequestRouting' -ErrorAction SilentlyContinue)
+}
+
+# Downloads an add-on from Microsoft, refuses it unless it carries a valid Microsoft signature, installs silently.
+function Install-AddOn([string]$name, [string]$url, [string]$file) {
+  $dir = Join-Path $env:TEMP 'lagsleuth-iis-addons'
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $msi = Join-Path $dir $file
+  Note "Downloading $name from download.microsoft.com"
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  try { Invoke-WebRequest $url -OutFile $msi -UseBasicParsing } catch {
+    Fail "Couldn't download $name ($($_.Exception.Message)). Download it on another PC from the iis.net page, copy it here, install it, and run this script again."
+  }
+  $sig = Get-AuthenticodeSignature $msi
+  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+    Remove-Item $msi -Force
+    Fail "$name download is not signed by Microsoft (signature: $($sig.Status)). Not installed."
+  }
+  Note "Installing $name (signed by Microsoft)"
+  $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+  if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Fail "$name install failed (msiexec exit code $($p.ExitCode))." }
+  Remove-Item $msi -Force -ErrorAction SilentlyContinue
+  Ok "Installed $name"
+}
+
+Test-AddOns
+if (-not ($haveRewrite -and $haveArr) -and $InstallAddOns) {
+  # URL Rewrite must be in place before ARR
+  if (-not $haveRewrite) { Install-AddOn 'URL Rewrite 2.1' 'https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-BE2A-5859ED1D4592/rewrite_amd64_en-US.msi' 'rewrite_amd64_en-US.msi' }
+  if (-not $haveArr) { Install-AddOn 'Application Request Routing 3.0' 'https://download.microsoft.com/download/E/9/8/E9849D6A-020E-47E4-9FD0-A023E99B54EB/requestRouter_amd64.msi' 'requestRouter_amd64.msi' }
+  Test-AddOns
+}
 if (-not ($haveRewrite -and $haveArr)) {
   Note 'IIS needs two free Microsoft add-ons to forward a site to LagSleuth:'
   if (-not $haveRewrite) { Note '  URL Rewrite 2.1:                https://www.iis.net/downloads/microsoft/url-rewrite' }
   if (-not $haveArr) { Note '  Application Request Routing 3.0: https://www.iis.net/downloads/microsoft/application-request-routing' }
-  Fail 'Install them (URL Rewrite first), then run this script again.'
+  Note 'Run this script again with -InstallAddOns to download (from Microsoft) and install them for you,'
+  Fail 'or install them yourself (URL Rewrite first) and run it again.'
 }
 Ok 'URL Rewrite and Application Request Routing are installed'
 Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name 'enabled' -Value $true

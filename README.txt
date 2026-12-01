@@ -160,10 +160,12 @@ SERVER INSTALL (Windows service)
 OFFICE NETWORK: https://networkmonitor.<domain>
   To give it its own address like other IIS sites on the server (no port
   number), with IIS on the same server:
-  1. Install the two free IIS add-ons if the server doesn't have them yet:
-     URL Rewrite 2.1, then Application Request Routing 3.0 (iis.net).
+  1. IIS needs two free Microsoft add-ons: URL Rewrite 2.1 and Application
+     Request Routing 3.0. Add -InstallAddOns in step 2 to have the script
+     download them from download.microsoft.com, check they are signed by
+     Microsoft and install them; or install them yourself from iis.net first.
   2. In an Administrator PowerShell on the server:
-       powershell -ExecutionPolicy Bypass -File D:\LagSleuth\Add-IISSite.ps1
+       powershell -ExecutionPolicy Bypass -File D:\LagSleuth\Add-IISSite.ps1 -InstallAddOns
      (Add-IISSite.ps1 is in the release zip next to the exe; deploy\ in source.)
      It asks for the address (default networkmonitor.<domain>), then:
      - turns on LagSleuth's proxy port: plain HTTP on 127.0.0.1:8096 only,
