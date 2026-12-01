@@ -129,7 +129,9 @@
   main { padding: .55rem 1.7rem 2.5rem; }
 
   /* table-like rows; the graph column is the same width in every row so time lines up vertically */
-  .cols { display: grid; grid-template-columns: 8.2rem minmax(10rem, 18rem) 5rem 6rem 4.6rem 4.6rem 4rem minmax(16rem, 1fr); align-items: center; column-gap: 1rem; }
+  /* text columns kept tight so the graph gets more than half the row (longer graph = finer detail) */
+  .cols { display: grid; grid-template-columns: 6.4rem minmax(7.5rem, 11.5rem) 4.3rem 4.9rem 3.9rem 3.9rem 3.4rem minmax(20rem, 1fr); align-items: center; column-gap: .55rem; }
+  #soundHint.compact { padding: .2rem .5rem; font-size: 1rem; }
   .axisrow { position: sticky; top: var(--hdr, 4.2rem); z-index: 4; background: var(--page); padding: .55rem .85rem .35rem 1.15rem; color: var(--muted);
     font-size: .76rem; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; border-bottom: 1px solid var(--grid); }
   .axisrow .axis { text-transform: none; letter-spacing: 0; font-weight: 600; font-family: var(--mono); font-size: .8rem; }
@@ -264,7 +266,7 @@
   .kiosk.three main { padding-left: 1.2rem; padding-right: 1.2rem; }
 
   @media (max-width: 1100px) {
-    .cols { grid-template-columns: 8.2rem minmax(9rem, 16rem) 4.8rem 5.8rem 4rem minmax(14rem, 1fr); }
+    .cols { grid-template-columns: 6.4rem minmax(7.5rem, 11.5rem) 4.3rem 4.9rem 3.4rem minmax(14rem, 1fr); }
     .row .c-avg, .row .c-max, .axisrow .c-avg, .axisrow .c-max { display: none; }
   }
   @media (max-width: 760px) {
@@ -680,10 +682,23 @@ function checkNewProblems(ts) {
   const fresh = ts.some(t => isBad(t.status) && prev.has(t.target) && !isBad(prev.get(t.target)));
   if (fresh && Date.now() - sound.last > 10000) { sound.last = Date.now(); chime(); }
 }
+// The "click once" hint goes away as soon as sound actually works. Browsers forget that permission when the
+// page reloads, so it can come back - but once sound has worked in this browser it comes back only as a
+// small 🔇 icon. (A wall PC started with --autoplay-policy=no-user-gesture-required never needs it.)
 function syncSound() {
   $('soundBtn').textContent = sound.on ? '🔔 Sound on' : '🔕 Sound off';
-  const blocked = sound.on && (!sound.ctx || sound.ctx.state !== 'running');
-  $('soundHint').hidden = !blocked;
+  const running = !!sound.ctx && sound.ctx.state === 'running';
+  if (sound.on && running) store.set('soundOk', '1');
+  const hint = $('soundHint');
+  hint.hidden = !(sound.on && !running);
+  const compact = store.get('soundOk', '0') === '1';
+  hint.classList.toggle('compact', compact);
+  hint.textContent = compact ? '🔇' : '🔇 Click once to allow sound';
+}
+// resume() must be called inside the click / key press itself; the hint updates when it has taken effect
+function unlockSound() {
+  const c = audioCtx();
+  if (c) c.resume().then(syncSound, syncSound); else syncSound();
 }
 $('soundBtn').addEventListener('click', () => {
   sound.on = !sound.on;
@@ -692,8 +707,8 @@ $('soundBtn').addEventListener('click', () => {
   syncSound();
 });
 // browsers only allow sound after the page has been clicked or a key pressed: unlock on the first one
-['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { if (sound.on) { audioCtx(); setTimeout(syncSound, 50); } }, { passive: true }));
-$('soundHint').addEventListener('click', () => { audioCtx(); setTimeout(syncSound, 50); });
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { if (sound.on) unlockSound(); }, { passive: true }));
+$('soundHint').addEventListener('click', unlockSound);
 if (sound.on) { audioCtx(); setTimeout(syncSound, 300); }  // a wall PC started with autoplay allowed is running already
 syncSound();
 

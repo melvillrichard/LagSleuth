@@ -90,6 +90,9 @@ ALERT SOUND
     it. &sound=1 / &sound=0 in the address sets it for that screen.
   - Browsers only allow sound once the page has been clicked. If sound is on but
     not allowed yet, a "Click once to allow sound" chip shows in the header.
+    It disappears as soon as sound works. After the first time on a screen it
+    only comes back (as a small muted-speaker icon) if the browser blocks sound
+    again, e.g. after a restart.
   - For an unattended wall PC, start the browser so it may play sound without a
     click (one line):
       "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk

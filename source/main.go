@@ -31,7 +31,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var version = "1.8.3"
+var version = "1.8.4"
 
 // ---------------------------------------------------------------------------- config
 
