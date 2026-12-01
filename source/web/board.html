@@ -63,6 +63,7 @@
   /* everything is sized in rem so TV mode can scale the whole board with one font size */
   html { font-size: 14px; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }   /* "hidden" must win over .btn / .chip display styles */
   html, body { background: var(--page); }
   body { margin: 0; color: var(--text); font: 1rem/1.4 var(--font); -webkit-font-smoothing: antialiased; }
   button, input, select, textarea { font: inherit; color: inherit; }
@@ -149,7 +150,12 @@
   .ghead .gdot.bad { background: var(--critical); box-shadow: 0 0 .55rem var(--critical-glow); }
   #attention .ghead h2 { color: var(--critical); }
   #attention .rows { border-color: var(--critical); box-shadow: 0 0 1.4rem var(--critical-wash); }
-  .rows { background: var(--surface); border: 1px solid var(--grid); border-radius: var(--radius); overflow: hidden; }
+  /* no overflow clipping (a row sliding in from elsewhere must stay visible): the first and last rows carry
+     the card's rounded corners instead */
+  .rows { background: var(--surface); border: 1px solid var(--grid); border-radius: var(--radius); }
+  .rows > .row:first-child { border-top-left-radius: calc(var(--radius) - 1px); border-top-right-radius: calc(var(--radius) - 1px); }
+  .rows > .row:last-child { border-bottom-left-radius: calc(var(--radius) - 1px); border-bottom-right-radius: calc(var(--radius) - 1px); }
+  .row { position: relative; }
   .row { padding: .5rem .9rem .5rem .75rem; border-left: .3rem solid var(--good); cursor: pointer; position: relative; }
   .row + .row { border-top: 1px solid var(--grid); }
   .row:hover { background: var(--hover); }
@@ -216,7 +222,9 @@
   /* ---------------------------------------------------------------- TV wall mode */
   .kiosk body { background: radial-gradient(ellipse 70% 55% at 15% -10%, rgba(42,60,84,.55), transparent 70%),
     radial-gradient(ellipse 60% 50% at 100% 110%, rgba(42,60,84,.35), transparent 70%), var(--page-deep); background-attachment: fixed; min-height: 100vh; }
-  .kiosk header, .kiosk .axisrow { background: transparent; backdrop-filter: none; }
+  /* nothing floats on the wall screen: the top bar and column headings stay put (never drawn over rows,
+     even if someone zooms the browser and the page has to scroll) */
+  .kiosk header, .kiosk .axisrow { position: static; background: transparent; backdrop-filter: none; }
   .kiosk .rows { background: rgba(20,30,51,.82); }
   :root[data-theme="light"].kiosk body { background: var(--page); }
   :root[data-theme="light"].kiosk .rows { background: var(--surface); }
@@ -228,15 +236,29 @@
   .window-label { display: none; color: var(--text-2); font-size: 1rem; }
   .kiosk body.hidecursor, .kiosk body.hidecursor * { cursor: none !important; }
   .kiosk.two .axisrow { display: none; }
-  /* two balanced columns (the browser evens out their heights); Needs attention spans both */
-  .kiosk.two #groups { display: block; columns: 2; column-gap: 1.4rem; }
-  .kiosk.two section.grp { break-inside: avoid; display: inline-block; width: 100%; margin-top: 0; padding-top: 1rem; }
-  .kiosk.two #attention { column-span: all; }
+  /* 2 or 3 columns: each group goes into the shortest column (distributeGroups); Needs attention spans the
+     full width at the top, its rows in the same number of columns, so a big incident never pushes it off
+     the bottom of one column */
+  .kiosk.two #groups { display: flex; flex-wrap: wrap; column-gap: 1.4rem; align-items: flex-start; }
+  .kiosk.two .gcol { flex: 1 1 0; min-width: 0; }
+  .kiosk.two section.grp { margin-top: 0; padding-top: 1rem; }
+  .kiosk.two #attention { flex: 0 0 100%; margin-bottom: .2rem; }
+  .kiosk.two #attention .rows { display: grid; grid-template-columns: repeat(var(--kn, 2), minmax(0, 1fr)); }
+  .kiosk.two #attention .rows > .row { border-top: 1px solid var(--grid); box-shadow: inset -1px 0 0 var(--grid); border-radius: 0; }
   .kiosk.two .cols { grid-template-columns: 7.3rem minmax(7rem, 11rem) 4.3rem 4.6rem 3rem minmax(12rem, 1fr); column-gap: .75rem; }
   #attention.calm .ghead h2 { color: var(--warn); }
   #attention.calm .gdot { background: var(--warn); box-shadow: 0 0 0 .2rem var(--warn-soft); }
   #attention.calm .rows { border-color: var(--warn); box-shadow: none; }
   .kiosk.two .row .c-avg, .kiosk.two .row .c-max { display: none; }
+  /* three columns for big target lists on a wide screen: status, name, now, loss, graph */
+  .kiosk.three #groups { column-gap: 1.2rem; }
+  .kiosk.three .cols { grid-template-columns: 2.2rem minmax(7rem, 13rem) 4rem 3rem minmax(10rem, 1fr); column-gap: .6rem; }
+  .kiosk.three .row .c-norm { display: none; }
+  /* status as a coloured icon only (the row colour and Needs attention say the rest) */
+  .kiosk.three .row .st .chip { font-size: 0; gap: 0; padding: .32rem; width: 1.75rem; height: 1.75rem; justify-content: center; }
+  .kiosk.three .row .st .chip .ic { font-size: .8rem; }
+  .kiosk.three .row .st .since { display: none; }
+  .kiosk.three main { padding-left: 1.2rem; padding-right: 1.2rem; }
 
   @media (max-width: 1100px) {
     .cols { grid-template-columns: 8.2rem minmax(9rem, 16rem) 4.8rem 5.8rem 4rem minmax(14rem, 1fr); }
@@ -594,13 +616,19 @@ function fillRow(el, t, now) {
 
 // FLIP: rows that change place slide there instead of jumping
 function flip(mutate) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { mutate(); return; }   // Windows "animation effects" off
   const before = new Map();
-  for (const [k, el] of state.rows) if (el.isConnected) before.set(k, el.getBoundingClientRect().top);
+  for (const [k, el] of state.rows) if (el.isConnected) { const r = el.getBoundingClientRect(); before.set(k, [r.left, r.top]); }
   mutate();
   for (const [k, el] of state.rows) {
     if (!el.isConnected || !before.has(k)) continue;
-    const dy = before.get(k) - el.getBoundingClientRect().top;
-    if (Math.abs(dy) > 2) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 500, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    const r = el.getBoundingClientRect(), [x0, y0] = before.get(k);
+    const dx = x0 - r.left, dy = y0 - r.top;
+    // slide both ways (in TV columns a row can move to another column), drawn above its neighbours
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 3 }, { transform: 'none', zIndex: 3 }],
+        { duration: 500, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    }
   }
 }
 
@@ -731,8 +759,8 @@ function render() {
     secs.forEach(s => s.remove());
     const keep = new Set(visible.map(t => t.target));
     for (const [k, el] of state.rows) if (!keep.has(k)) { el.remove(); if (!ts.some(t => t.target === k)) state.rows.delete(k); }
+    if (kiosk) fitScreen();   // inside the move, so rows slide to their final column, not an in-between spot
   });
-  if (kiosk) fitScreen();
   renderAxis(d);
   for (const t of visible) drawRow(state.rows.get(t.target));
 
@@ -746,38 +774,89 @@ function render() {
 // thin, the groups go into two columns.
 // Text and graphs shrink together (one root font size), so rows keep their proportions. Spare height then
 // goes to taller graphs.
+//
+// Layout choice: 1, 2 or 3 columns, whichever allows the biggest text (preferring fewer columns when the
+// text would be nearly as big), with compact graphs while choosing. Text never goes below TV_MIN_FONT:
+// if the list is too long even then, the page scrolls (headers don't float, so nothing overlaps).
+// Measuring is expensive, so the choice is kept until the screen size or the number of rows changes.
+const TV_MIN_FONT = 12;
+let tvFit = { key: '', font: 0, cols: 1, gh: 3.6 };
+const setFont = px => { root.style.fontSize = px.toFixed(2) + 'px'; };
+function setCols(n) {
+  root.classList.toggle('two', n >= 2);
+  root.classList.toggle('three', n === 3);
+  root.style.setProperty('--kcols', Math.min(n, 2));
+  root.style.setProperty('--kn', n);
+  distributeGroups(n);
+}
+// TV columns: put each group (in board order) into whichever column is shortest so far, counting rows,
+// with a little extra for each group's heading.
+function distributeGroups(n) {
+  const host = $('groups');
+  const secs = [...host.querySelectorAll('section.grp[data-g]')];
+  let cols = [...host.querySelectorAll(':scope > .gcol')];
+  if (n < 2) {
+    secs.forEach(s => host.appendChild(s));
+    cols.forEach(c => c.remove());
+    return;
+  }
+  secs.forEach(s => host.appendChild(s));          // take them out of the old columns first
+  while (cols.length > n) cols.pop().remove();
+  while (cols.length < n) { const c = document.createElement('div'); c.className = 'gcol'; host.appendChild(c); cols.push(c); }
+  const load = cols.map(() => 0);
+  for (const s of secs) {
+    let i = load.indexOf(Math.min(...load));
+    cols[i].appendChild(s);
+    load[i] += (s.classList.contains('collapsed') ? 0 : s.querySelectorAll('.row').length) + 0.8;
+  }
+}
 function fitScreen() {
+  // re-measure when the screen size or the number of rows in any section changes (e.g. targets moving into
+  // Needs attention changes the layout even though the total stays the same)
+  const key = [innerWidth, innerHeight, params.get('cols'),
+    ...[...document.querySelectorAll('#groups > section.grp:not([hidden])')].map(s => s.querySelectorAll('.row').length)].join('/');
+  if (key === tvFit.key) {   // same screen, same rows: re-apply the last result without measuring again
+    setCols(tvFit.cols); setFont(tvFit.font); root.style.setProperty('--gh', tvFit.gh + 'rem');
+    return;
+  }
   fitFont();
   const fits = () => document.documentElement.scrollHeight <= innerHeight + 1;
-  let lo = 3.6, hi = 9;
+  let lo = 2.4, hi = 9;
   root.style.setProperty('--gh', hi + 'rem');
-  if (fits()) return;
-  for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; root.style.setProperty('--gh', mid + 'rem'); if (fits()) lo = mid; else hi = mid; }
-  root.style.setProperty('--gh', lo + 'rem');
+  if (!fits()) {
+    for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; root.style.setProperty('--gh', mid + 'rem'); if (fits()) lo = mid; else hi = mid; }
+    root.style.setProperty('--gh', lo + 'rem');
+  } else lo = hi;
+  tvFit = { key, font: parseFloat(root.style.fontSize), cols: root.classList.contains('three') ? 3 : root.classList.contains('two') ? 2 : 1, gh: lo };
 }
 function fitFont() {
   const base = kioskBase();
-  const fits = () => document.documentElement.scrollHeight <= innerHeight + 1;
-  const setFont = px => { root.style.fontSize = px.toFixed(2) + 'px'; };
-  // largest font size (down to `floor`) at which everything fits; returns it, or 0 if even `floor` doesn't fit
-  const tryLayout = (two, floor) => {
-    root.classList.toggle('two', two);
-    root.style.setProperty('--kcols', two ? 2 : 1);
-    root.style.setProperty('--gh', '3.6rem');
-    let lo = floor, hi = base;
-    setFont(hi); if (fits()) return hi;
-    setFont(lo); if (!fits()) return 0;
-    for (let i = 0; i < 8; i++) { const mid = (lo + hi) / 2; setFont(mid); if (fits()) lo = mid; else hi = mid; }
-    setFont(lo); return lo;
+  const rem = () => parseFloat(root.style.fontSize) || 14;
+  // fits = no vertical scrolling, and every graph keeps a usable width
+  const fits = () => {
+    if (document.documentElement.scrollHeight > innerHeight + 1) return false;
+    const cv = document.querySelector('.row canvas');
+    return !cv || cv.getBoundingClientRect().width >= 9 * rem();
   };
-  const cols = params.get('cols');
-  if (cols === '1' || cols === '2') { if (!tryLayout(cols === '2', 9)) setFont(9); return; }
-  // one column if the text stays readable from across the room, otherwise two columns when the screen is wide
-  const one = tryLayout(false, 9);
-  if (one >= base * 0.8 || innerWidth < 1500) { if (!one) setFont(9); else tryLayout(false, one); return; }
-  const two = tryLayout(true, 9);
-  if (two > one) return;
-  tryLayout(false, Math.max(one, 9));
+  // largest font (TV_MIN_FONT..base) at which n columns fit, with compact graphs; 0 if not even the minimum fits
+  const best = n => {
+    setCols(n);
+    root.style.setProperty('--gh', '2.4rem');
+    setFont(base); if (fits()) return base;
+    setFont(TV_MIN_FONT); if (!fits()) return 0;
+    let lo = TV_MIN_FONT, hi = base;
+    for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; setFont(mid); if (fits()) lo = mid; else hi = mid; }
+    return lo;
+  };
+  const forced = +params.get('cols');
+  const options = forced >= 1 && forced <= 3 ? [forced] : innerWidth >= 1400 ? [1, 2, 3] : innerWidth >= 900 ? [1, 2] : [1];
+  const results = options.map(n => ({ n, font: best(n) }));
+  const top = Math.max(...results.map(r => r.font));
+  // nothing fits even at the minimum: use the most columns at the minimum size (the page scrolls a little)
+  let pick = top > 0 ? results.find(r => r.font >= top * 0.9) : { n: options[options.length - 1], font: TV_MIN_FONT };
+  setCols(pick.n);
+  root.style.setProperty('--gh', '2.4rem');
+  setFont(pick.font);
 }
 
 // ------------------------------------------------------------------ graph
@@ -925,7 +1004,7 @@ function drawRow(el) {
     const x0 = x(a), x1 = x(b);
     g.fillStyle = C.surface; g.fillRect(x0, top - 4 * s, x1 - x0, bot - top + 4 * s);
     g.fillStyle = hatchPattern(g, C.nodata, s); g.fillRect(x0, top - 4 * s, x1 - x0, bot - top + 4 * s);
-    if (x1 - x0 > 60 * s) {
+    if (x1 - x0 > 60 * s && bot - top > 44 * s) {   // only when there's room beside the scale label
       const tw = g.measureText('no data').width + 10 * s, cx = (x0 + x1) / 2, cy = (top + bot) / 2;
       g.fillStyle = C.surface; g.fillRect(cx - tw / 2, cy - 7 * s, tw, 14 * s);
       g.fillStyle = C.muted; g.fillText('no data', cx, cy);

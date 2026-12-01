@@ -61,8 +61,13 @@ TV / VIDEO WALL
   (or press the TV mode button; Esc leaves it). TV mode:
   - hides the controls and shows a large clock, "updated Ns ago", and the window
   - scales text and graphs to the screen and always fits every target without
-    scrolling: one column, or two balanced columns on a wide screen when one
-    would make the text too small (force with &cols=1 or &cols=2)
+    scrolling: one, two or three columns, whichever gives the biggest text
+    (force with &cols=1, &cols=2 or &cols=3). With three columns the status
+    shows as a coloured icon. Needs attention always runs across the full
+    width at the top, so a big incident can't push it off the screen.
+    Text never goes below a readable minimum; if a list is too long even then,
+    the page scrolls a little, and the headings stay put rather than floating
+    over the rows. No need to zoom the browser.
   - gives spare height to taller graphs
   - hides the mouse pointer after 3 seconds, keeps the screen awake, and
     reloads itself when LagSleuth is upgraded on the server
