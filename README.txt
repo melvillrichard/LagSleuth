@@ -176,8 +176,12 @@ OFFICE NETWORK: https://networkmonitor.<domain>
        D:\LagSleuth\networkmonitor.cer
      - opens 80/443 for the Domain and Private networks, and checks the site
   3. Add a DNS record: networkmonitor.<domain> -> the server.
-  4. Push networkmonitor.cer to office PCs with Intune as a Trusted Root
-     certificate, so browsers show it as secure.
+  4. Make the PCs that use it trust networkmonitor.cer, so browsers show it as
+     secure: push it with Intune / group policy as a Trusted Root certificate,
+     or for a few PCs add it by hand, in an Administrator PowerShell on each:
+       Import-Certificate -FilePath .\networkmonitor.cer -CertStoreLocation Cert:\LocalMachine\Root
+     then close and reopen the browser. Check the thumbprint matches the one
+     on the server first (Get-PfxCertificate .\networkmonitor.cer).
   Everyone through IIS counts as an office PC: they can view, and changes
   still need the admin sign-in. The old https://<server>:8095 address keeps
   working. To undo: Add-IISSite.ps1 -Remove.
