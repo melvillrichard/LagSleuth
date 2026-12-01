@@ -69,6 +69,23 @@ TV / VIDEO WALL
   - goes red across the top and shows "Not updating" if it loses the server
   Add &theme=dark or &theme=light to fix the theme for that screen. Use the
   browser's own full-screen / kiosk mode (e.g. Edge or Chrome with --kiosk).
+
+ALERT SOUND
+  A short, quiet two-note chime (about a third of a second) when a target newly
+  goes red (Alert or Down). It doesn't sound when the page loads, for
+  "Recovered", or again while a target stays red, and at most once every 10
+  seconds however many go red together.
+  - Turn it on with the 🔔 Sound button in the header; each browser remembers
+    it. &sound=1 / &sound=0 in the address sets it for that screen.
+  - Browsers only allow sound once the page has been clicked. If sound is on but
+    not allowed yet, a "Click once to allow sound" chip shows in the header.
+  - For an unattended wall PC, start the browser so it may play sound without a
+    click (one line):
+      "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk
+        "https://<server>/?tv=1&sound=1" --edge-kiosk-type=fullscreen
+        --autoplay-policy=no-user-gesture-required
+    (close every other Edge window first: the options only apply to a fresh
+    start. Chrome takes the same --kiosk and --autoplay-policy options.)
   - Anyone who can open the page can view it. Changes need the admin sign-in.
 
 ADMIN PASSWORD

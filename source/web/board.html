@@ -273,11 +273,13 @@
     </div>
     <input id="filter" class="kh" type="search" placeholder="Filter (name, IP, group)" aria-label="Filter targets">
     <button class="btn kh" id="themeBtn" title="Switch between dark, light and your system setting"></button>
+    <button class="btn kh" id="soundBtn" title="A short, quiet chime when a target newly goes red (Alert or Down). Remembered in this browser."></button>
     <button class="btn kh" id="tvBtn" title="Full-screen wall display: bigger text, fits every target on screen, no controls. Press Esc to leave.">⛶ TV mode</button>
     <a class="btn kh" href="/investigate" title="The detailed LagSleuth dashboard: distribution, time pattern, incidents, event logs">Investigate</a>
     <button class="btn kh" id="editBtn" hidden>✎ Edit targets</button>
     <button class="btn kh" id="authBtn">Sign in</button>
   </div>
+  <button class="chip" id="soundHint" hidden title="The browser blocks sound until the page is clicked once">🔇 Click once to allow sound</button>
   <div class="clock" id="clock"></div>
 </header>
 <div class="banner" id="banner" hidden></div>
@@ -602,10 +604,73 @@ function flip(mutate) {
   }
 }
 
+// ------------------------------------------------------------------ alert chime
+// A short, quiet two-note chime when a target newly goes red (Alert or Down). Not on page load, not for
+// "Recovered", not again while it stays red, and at most once every 10 s however many go red together.
+// ?sound=1 / ?sound=0 in the address override the per-browser setting (for the wall screen).
+const sound = {
+  on: params.get('sound') === '1' || (params.get('sound') !== '0' && store.get('sound', '0') === '1'),
+  ctx: null, last: 0, prev: null,
+};
+function audioCtx() {
+  if (!sound.ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    sound.ctx = new AC();
+    sound.ctx.onstatechange = syncSound;
+  }
+  if (sound.ctx.state === 'suspended') sound.ctx.resume().catch(() => {});
+  return sound.ctx;
+}
+function chime() {
+  const ctx = audioCtx();
+  if (!ctx || ctx.state !== 'running') { syncSound(); return; }
+  const t0 = ctx.currentTime + 0.02;
+  const out = ctx.createGain();
+  out.gain.value = 0.12;                       // quiet: noticeable in a calm room, easy to talk over
+  out.connect(ctx.destination);
+  [[880, 0], [659.25, 0.13]].forEach(([freq, at]) => {   // A5 then E5, a soft falling "ding-dong"
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t0 + at);
+    g.gain.exponentialRampToValueAtTime(1, t0 + at + 0.012);    // soft start, no click
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.22); // gentle fade
+    o.connect(g).connect(out);
+    o.start(t0 + at);
+    o.stop(t0 + at + 0.25);
+  });
+}
+const isBad = s => s === 'down' || s === 'alert';
+function checkNewProblems(ts) {
+  const prev = sound.prev;
+  sound.prev = new Map(ts.map(t => [t.target, t.status]));
+  if (!prev || !sound.on) return;              // first load: everything is "new", stay quiet
+  const fresh = ts.some(t => isBad(t.status) && prev.has(t.target) && !isBad(prev.get(t.target)));
+  if (fresh && Date.now() - sound.last > 10000) { sound.last = Date.now(); chime(); }
+}
+function syncSound() {
+  $('soundBtn').textContent = sound.on ? '🔔 Sound on' : '🔕 Sound off';
+  const blocked = sound.on && (!sound.ctx || sound.ctx.state !== 'running');
+  $('soundHint').hidden = !blocked;
+}
+$('soundBtn').addEventListener('click', () => {
+  sound.on = !sound.on;
+  if (params.get('sound') === null) store.set('sound', sound.on ? '1' : '0');
+  if (sound.on) { audioCtx(); setTimeout(chime, 60); }   // let them hear what it sounds like
+  syncSound();
+});
+// browsers only allow sound after the page has been clicked or a key pressed: unlock on the first one
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { if (sound.on) { audioCtx(); setTimeout(syncSound, 50); } }, { passive: true }));
+$('soundHint').addEventListener('click', () => { audioCtx(); setTimeout(syncSound, 50); });
+if (sound.on) { audioCtx(); setTimeout(syncSound, 300); }  // a wall PC started with autoplay allowed is running already
+syncSound();
+
 function render() {
   const d = state.data; if (!d) return;
   const ts = d.targets;
   renderSummary(ts);
+  checkNewProblems(ts);
   const visible = ts.filter(t => matches(t) && (!state.statusFilter || t.status === state.statusFilter));
   const att = visible.filter(t => RANK[t.status] <= RANK.recovering)
     .sort((a, b) => RANK[a.status] - RANK[b.status] || (a.since || 0) - (b.since || 0) || a.order - b.order);
