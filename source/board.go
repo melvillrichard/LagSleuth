@@ -42,8 +42,8 @@ type boardRow struct {
 	LastRTT   *float64 `json:"last_rtt"`
 	LastTS    *float64 `json:"last_ts"`
 	Baseline  *float64 `json:"baseline"`
-	Threshold *float64 `json:"threshold"` // out of normal above this (learned upper + headroom, or alert_ms if lower)
-	// for the headroom slider: the alert level at 0 % headroom, and the most it can be (high_ms / alert_ms)
+	Threshold *float64 `json:"threshold"` // out of normal above this (learned upper + headroom ms, or alert_ms if lower)
+	// for the headroom slider: the alert level at 0 ms headroom, and the most it can be (high_ms / alert_ms)
 	ThresholdLearned *float64       `json:"threshold_learned"`
 	ThresholdCap     *float64       `json:"threshold_cap,omitempty"`
 	Normal           *learnedNormal `json:"normal"` // learned from history; null while still learning

@@ -572,16 +572,16 @@ func TestHeadroom(t *testing.T) {
 	if st, _, _ := m.al.state(now, currentAlertRules()); st != stAlert {
 		t.Fatalf("before: status %s, want alert", st)
 	}
-	m.headroom = 50 // 33 ms + 50 % = 49.5 ms
+	m.headroom = 15 // 33 ms + 15 ms = 48 ms
 	m.updateBaseline()
 	m.reassess()
-	if *m.threshold != 49.5 || *m.rawThreshold != 33 {
-		t.Fatalf("+50%%: threshold %v raw %v, want 49.5 / 33", *m.threshold, *m.rawThreshold)
+	if *m.threshold != 48 || *m.rawThreshold != 33 {
+		t.Fatalf("+15 ms: threshold %v raw %v, want 48 / 33", *m.threshold, *m.rawThreshold)
 	}
 	if st, _, _ := m.al.state(now, currentAlertRules()); st != "" {
-		t.Fatalf("after +50%%: status %q, want none", st)
+		t.Fatalf("after +15 ms: status %q, want none", st)
 	}
-	if cleanHeadroom(1000) != maxHeadroom || cleanHeadroom(-5) != 0 || cleanHeadroom(42) != 40 || cleanHeadroom(math.NaN()) != 0 {
+	if cleanHeadroom(1000) != maxHeadroom || cleanHeadroom(-5) != 0 || cleanHeadroom(42.4) != 42 || cleanHeadroom(math.NaN()) != 0 {
 		t.Fatal("cleanHeadroom limits")
 	}
 }

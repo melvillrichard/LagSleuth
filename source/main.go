@@ -31,7 +31,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var version = "1.9.0"
+var version = "1.9.1"
 
 // ---------------------------------------------------------------------------- config
 
@@ -88,9 +88,9 @@ type TargetMeta struct {
 	Group   string  `json:"group"`
 	AlertMs float64 `json:"alert_ms"`                 // >0: any reply at or above this many ms counts as a deviation
 	Servers bool    `json:"server_metrics,omitempty"` // a Windows server: also collect its CPU / disk / processes and event logs
-	// Headroom raises this target's alert level above its learned one by this many percent (0-300), for a link
+	// Headroom raises this target's alert level above its learned one by this many ms (0-300), for a link
 	// that is a little slower in office hours and shouldn't alert for it. Set with the slider on the board.
-	Headroom float64 `json:"headroom_pct,omitempty"`
+	Headroom float64 `json:"headroom_ms,omitempty"`
 }
 
 const maxHeadroom = 300
@@ -511,8 +511,8 @@ type Monitor struct {
 	event        *Event
 	normalStreak int
 	alertMs      float64        // per-target hard threshold from TargetMeta (0 = off)
-	headroom     float64        // per-target % above the learned alert level, from TargetMeta
-	rawThreshold *float64       // the alert level before headroom and caps (the slider's 0 %)
+	headroom     float64        // per-target ms added to the learned alert level, from TargetMeta
+	rawThreshold *float64       // the alert level before headroom and caps (the slider at 0 ms)
 	learned      *learnedNormal // this target's normal learned from its history (normal.go); nil until enough data
 	al           alertState     // Down / Alert / flapping tracking for the board (alert.go)
 }
@@ -571,7 +571,7 @@ func (m *Monitor) updateBaseline() {
 // alertLevel: the learned (or interim) level raised by the target's headroom, capped by high_ms.
 func (m *Monitor) alertLevel(raw float64) *float64 {
 	m.rawThreshold = fptr(raw)
-	th := raw * (1 + m.headroom/100)
+	th := raw + m.headroom
 	if cfg.HighMs > 0 {
 		th = math.Min(th, cfg.HighMs)
 	}

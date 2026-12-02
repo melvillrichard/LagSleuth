@@ -17,7 +17,7 @@ type targetInfo struct {
 	Group    string  `json:"group"`
 	AlertMs  float64 `json:"alert_ms"`
 	Servers  bool    `json:"server_metrics"`
-	Headroom float64 `json:"headroom_pct"`
+	Headroom float64 `json:"headroom_ms"`
 }
 
 func targetInfos() []targetInfo {
@@ -49,12 +49,12 @@ func cleanMeta(m TargetMeta) TargetMeta {
 	return m
 }
 
-// cleanHeadroom: 0-300 %, whole steps of 5 (what the slider offers)
+// cleanHeadroom: 0-300 ms in whole ms (what the slider offers)
 func cleanHeadroom(h float64) float64 {
 	if math.IsNaN(h) || h < 0 {
 		return 0
 	}
-	return math.Min(maxHeadroom, math.Round(h/5)*5)
+	return math.Min(maxHeadroom, math.Round(h))
 }
 
 // addTargets adds hosts (already validated) with optional metadata; existing hosts get the metadata updated
@@ -225,12 +225,12 @@ func targetRoutes(mux *http.ServeMux) {
 	})
 
 	// PUT /api/targets/{t} {"label": "...", "group": "...", "alert_ms": 0} -> replaces the metadata
-	// (headroom_pct is kept unless the body has it: the edit table doesn't show the slider's setting)
+	// (headroom_ms is kept unless the body has it: the edit table doesn't show the slider's setting)
 	mux.HandleFunc("PUT /api/targets/{t}", func(w http.ResponseWriter, r *http.Request) {
 		t := r.PathValue("t")
 		var body struct {
 			TargetMeta
-			Headroom *float64 `json:"headroom_pct"`
+			Headroom *float64 `json:"headroom_ms"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			badRequest(w, "invalid JSON")
@@ -263,18 +263,18 @@ func targetRoutes(mux *http.ServeMux) {
 			return
 		}
 		setMonitorAlert(t)
-		auditf(r, "edited %s: label=%q group=%q alert_ms=%g headroom=%g%%", t, m.Label, m.Group, m.AlertMs, m.Headroom)
+		auditf(r, "edited %s: label=%q group=%q alert_ms=%g headroom=+%gms", t, m.Label, m.Group, m.AlertMs, m.Headroom)
 		writeJSON(w, map[string]any{"ok": true})
 	})
 
-	// PUT /api/targets/{t}/headroom {"headroom_pct": 40} -> only the slider's setting
+	// PUT /api/targets/{t}/headroom {"headroom_ms": 40} -> only the slider's setting
 	mux.HandleFunc("PUT /api/targets/{t}/headroom", func(w http.ResponseWriter, r *http.Request) {
 		t := r.PathValue("t")
 		var body struct {
-			Headroom *float64 `json:"headroom_pct"`
+			Headroom *float64 `json:"headroom_ms"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Headroom == nil {
-			badRequest(w, "send {\"headroom_pct\": 0-300}")
+			badRequest(w, "send {\"headroom_ms\": 0-300}")
 			return
 		}
 		h := cleanHeadroom(*body.Headroom)
@@ -300,8 +300,8 @@ func targetRoutes(mux *http.ServeMux) {
 			return
 		}
 		setMonitorAlert(t)
-		auditf(r, "set %s alert headroom to +%g%%", t, h)
-		writeJSON(w, map[string]any{"ok": true, "headroom_pct": h})
+		auditf(r, "set %s alert headroom to +%g ms", t, h)
+		writeJSON(w, map[string]any{"ok": true, "headroom_ms": h})
 	})
 
 	// POST /api/targets/order {"targets": [...]} -> new order; unknown names ignored, missing ones kept at the end

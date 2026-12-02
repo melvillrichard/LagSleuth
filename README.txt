@@ -37,14 +37,16 @@ THE BOARD (https://<server>:5055/)
     Edit targets sets a fixed limit instead, when it is lower.
   - Raising a target's alert level (admin): for a link that is a little slower
     in office hours and shouldn't alert for it. Signed in, click the target's
-    Normal figure: a slider raises its alert level 0-300 % above the learned
-    one. While you drag, that row's graph is redrawn at the new level (red
-    turns green where it no longer goes over) and the panel shows how much of
-    the window was red before and would be at the new level. Save keeps it for
-    that target (headroom_pct in config.json); "Back to learned" sets 0. The
-    last 10 minutes are re-judged at once, so an alert that only the old level
-    caused clears straight away. Rows with a raised level show "+40%" next to
-    "alert >". Lost pings still count whatever the level.
+    Normal figure: a slider (or the ms box next to it) adds 0-300 ms to its
+    learned alert level, e.g. learned 11 ms + 40 ms = alerts above 51 ms.
+    While you drag, that row's graph is redrawn at the new level (red turns
+    green where it no longer goes over) and the panel shows how much of the
+    window was red, and how many spikes went over the line, before and at the
+    new level. Save keeps it for that target (headroom_ms in config.json);
+    "Back to learned" sets 0. The last 10 minutes are re-judged at once, so an
+    alert that only the old level caused clears straight away. Rows with a
+    raised level show "+40ms" next to "alert >". Lost pings still count
+    whatever the level.
   - A target jumps to NEEDS ATTENTION (and turns red, and chimes) only for a
     problem that lasts or keeps coming back - short blips are ignored:
       Down       no reply at all for 30 seconds (alert_after_s)

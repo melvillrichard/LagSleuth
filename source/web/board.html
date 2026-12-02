@@ -190,7 +190,9 @@
   .tune .slide { display: flex; align-items: center; gap: .8rem; }
   .tune .slide label { color: var(--text-2); font-size: .9rem; white-space: nowrap; }
   .tune input[type=range] { flex: 1; accent-color: var(--brand); height: 1.4rem; }
-  .tune output { min-width: 4.2rem; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tune .msbox { white-space: nowrap; font-weight: 700; }
+  .tune .msbox input { width: 4.6rem; padding: .3rem .45rem; font: inherit; font-variant-numeric: tabular-nums; text-align: right;
+    background: var(--input); color: var(--text); border: 1px solid var(--axis); border-radius: var(--radius-sm); }
   .tune .info { margin: .55rem 0 .75rem; color: var(--text-2); font-size: .9rem; line-height: 1.5; }
   .tune .info b { color: var(--text); }
   .tune .info .k { color: var(--muted); font-size: .82rem; }
@@ -350,8 +352,8 @@
   <h3 id="tuneName"></h3>
   <div class="slide">
     <label for="tuneRange">Raise alert level</label>
-    <input type="range" id="tuneRange" min="0" max="300" step="5" value="0">
-    <output id="tunePct" for="tuneRange"></output>
+    <input type="range" id="tuneRange" min="0" max="300" step="1" value="0">
+    <span class="msbox">+ <input type="number" id="tuneMs" min="0" max="300" step="1" value="0" aria-label="Milliseconds added to the learned alert level"> ms</span>
   </div>
   <div class="info" id="tuneInfo"></div>
   <div class="actions">
@@ -423,7 +425,7 @@ const state = {
   collapsed: kiosk ? new Set() : new Set(JSON.parse(store.get('collapsed', '[]'))),
   data: null, me: { admin: false, can_edit: false, configured: true },
   lastOk: 0, rows: new Map(), timer: null, version: null,
-  tune: null,   // { target, pct } while an admin moves a target's alert-level slider
+  tune: null,   // { target, ms } while an admin moves a target's alert-level slider
 };
 
 function hashParam(k) { return new URLSearchParams(location.hash.slice(1)).get(k); }
@@ -604,14 +606,14 @@ function renderAxis(d) {
 }
 
 // The alert level a row is drawn with: the saved one, or the slider's while it is being moved.
-// level = learned level x (1 + headroom %), never above high_ms / the target's alert_ms
-function levelAt(t, pct) {
+// level = learned level + headroom ms, never above high_ms / the target's alert_ms
+function levelAt(t, ms) {
   if (t.threshold_learned == null) return t.threshold;
-  let v = t.threshold_learned * (1 + pct / 100);
+  let v = t.threshold_learned + ms;
   if (t.threshold_cap != null) v = Math.min(v, t.threshold_cap);
   return v;
 }
-const effThr = t => state.tune && state.tune.target === t.target ? levelAt(t, state.tune.pct) : t.threshold;
+const effThr = t => state.tune && state.tune.target === t.target ? levelAt(t, state.tune.ms) : t.threshold;
 const canTune = () => !kiosk && state.me.can_edit;
 
 function rowEl(t) {
@@ -641,9 +643,9 @@ function rowEl(t) {
 function fillRow(el, t, now) {
   el.className = 'row cols ' + t.status + (state.tune && state.tune.target === t.target ? ' tuning' : '');
   const level = effThr(t);
-  const pct = state.tune && state.tune.target === t.target ? state.tune.pct : t.headroom_pct || 0;
-  const raised = pct > 0 ? ` <span class="hr">+${pct}%</span>` : '';
-  const raisedNote = pct > 0 ? `\nalert level raised ${pct}% above the learned ${fmtMs(t.threshold_learned)} ms` : '';
+  const addMs = state.tune && state.tune.target === t.target ? state.tune.ms : t.headroom_ms || 0;
+  const raised = addMs > 0 ? ` <span class="hr">+${addMs}ms</span>` : '';
+  const raisedNote = addMs > 0 ? `\nalert level raised ${addMs} ms above the learned ${fmtMs(t.threshold_learned)} ms` : '';
   const tuneNote = canTune() && t.threshold_learned != null ? '\n\nClick to raise or lower this target\'s alert level' : '';
   const s = STATUS[t.status] || STATUS.waiting;
   const bad = t.status === 'down' || t.status === 'alert';
@@ -670,7 +672,7 @@ function fillRow(el, t, now) {
     norm.title = `Learned from the last ${t.normal.hours} h (${t.normal.samples.toLocaleString()} replies):\nusual ${fmtMs(t.normal.p5)}–${fmtMs(t.normal.p95)} ms, median ${fmtMs(t.normal.median)} ms\nout of normal above ${fmtMs(level)} ms${raisedNote}${tuneNote}`;
   } else {
     norm.className = 'num stat c-norm learning' + tunable;
-    norm.innerHTML = t.baseline != null ? `~${fmtMs(t.baseline)}<small>ms</small><span class="lim">${pct > 0 ? `learning${raised}` : 'learning'}</span>` : 'learning';
+    norm.innerHTML = t.baseline != null ? `~${fmtMs(t.baseline)}<small>ms</small><span class="lim">${addMs > 0 ? `learning${raised}` : 'learning'}</span>` : 'learning';
     norm.title = 'Still learning this target\'s normal (needs 30 minutes of history). Until then it is judged against the last few minutes.' + raisedNote + tuneNote;
   }
   const thr = level;
@@ -1133,8 +1135,8 @@ function hover(e, el) {
 
 // ------------------------------------------------------------------ alert level slider (admin)
 // For a link that is a little slower in office hours: raise its alert level above the learned one, watching the
-// graph turn from red to green as the slider moves. Saved per target (headroom_pct); the server re-judges the
-// last 10 minutes at once, so an alert that only the old level caused clears straight away.
+// graph turn from red to green as the slider moves. Saved per target (headroom_ms: 0-300 ms added to the learned
+// level); the server re-judges the last 10 minutes at once, so an alert only the old level caused clears straight away.
 const tuneTarget = () => state.data && state.tune && state.data.targets.find(t => t.target === state.tune.target);
 // share of this window's graph above a level (by slot average, which is what the red line follows)
 function redShare(t, level) {
@@ -1142,12 +1144,22 @@ function redShare(t, level) {
   if (!pts.length || level == null) return 0;
   return pts.filter(p => p[2] > level).length / pts.length * 100;
 }
+// slots in the window whose slowest reply went over a level (the spikes an average hides)
+const spikes = (t, level) => level == null ? 0 : t.points.filter(p => p[3] != null && p[3] > level).length;
+function setTuneMs(v) {
+  v = Math.max(0, Math.min(300, Math.round(+v || 0)));
+  state.tune.ms = v;
+  $('tuneRange').value = v;
+  if (document.activeElement !== $('tuneMs')) $('tuneMs').value = v;
+  syncTune();
+}
 function openTune(target) {
   const t = state.data.targets.find(x => x.target === target);
   if (!t) return;
   const prev = state.tune && state.rows.get(state.tune.target);
-  state.tune = { target, pct: t.headroom_pct || 0 };
-  $('tuneRange').value = state.tune.pct;
+  state.tune = { target, ms: t.headroom_ms || 0 };
+  $('tuneRange').value = state.tune.ms;
+  $('tuneMs').value = state.tune.ms;
   $('tune').hidden = false;
   document.body.classList.add('tuneopen');
   if (prev && prev._t) { fillRow(prev, prev._t, state.data.now); drawRow(prev); }
@@ -1161,24 +1173,25 @@ function openTune(target) {
 function syncTune() {
   const t = tuneTarget();
   if (!t || !canTune()) { closeTune(); return; }
-  const pct = state.tune.pct, saved = t.headroom_pct || 0;
-  const level = levelAt(t, pct);
+  const ms = state.tune.ms, saved = t.headroom_ms || 0;
+  const level = levelAt(t, ms);
   $('tuneName').innerHTML = `${esc(t.label || t.target)}<span>${esc(t.target)}</span>`;
-  $('tunePct').textContent = pct ? `+${pct} %` : 'learned';
   const capped = t.threshold_cap != null && level >= t.threshold_cap - 1e-9;
   // a fixed "Alert ms" (Edit targets) below the learned level wins: the slider can't move it
   const fixed = t.alert_ms > 0 && t.alert_ms <= levelAt(t, 0) + 1e-9;
-  $('tuneRange').disabled = fixed;
+  $('tuneRange').disabled = $('tuneMs').disabled = fixed;
   const before = redShare(t, t.threshold), after = redShare(t, level);
+  const sb = spikes(t, t.threshold), sa = spikes(t, level);
   const window_ = SPANS[state.span] || 'window';
+  const changed = ms !== saved;
   $('tuneInfo').innerHTML = fixed
     ? `This target has a fixed alert level of <b>${fmtMs(t.alert_ms)} ms</b> (Alert ms in <b>Edit targets</b>), below its learned level of ${fmtMs(t.threshold_learned)} ms, so the slider can't change it. Clear Alert ms there to use the learned level and this slider.` :
-    `Alerts above <b>${fmtMs(level)} ms</b> <span class="k">(learned level ${fmtMs(t.threshold_learned)} ms${t.normal ? `, usual ${fmtMs(t.normal.median)} ms` : ''}${capped ? `, held at ${fmtMs(t.threshold_cap)} ms by a fixed alert ms` : ''})</span><br>` +
-    `Red in the last ${window_}: <b>${fmtPct(before)} %</b> of the time` +
-    (pct !== saved ? ` → <b>${fmtPct(after)} %</b> at this level` : '') + '<br>' +
+    `Alerts above <b>${fmtMs(level)} ms</b> <span class="k">(learned level ${fmtMs(t.threshold_learned)} ms${ms ? ` + ${ms} ms` : ''}${t.normal ? `, usual ${fmtMs(t.normal.median)} ms` : ''}${capped ? `, held at ${fmtMs(t.threshold_cap)} ms by a fixed alert ms` : ''})</span><br>` +
+    `Last ${window_}: red <b>${fmtPct(before)} %</b> of the time${changed ? ` → <b>${fmtPct(after)} %</b>` : ''}, ` +
+    `spikes over the line <b>${sb}</b>${changed ? ` → <b>${sa}</b>` : ''}${changed ? ' at this level' : ''}<br>` +
     `<span class="k">Raise it until the usual office-hours rise stays green. Lost pings still alert whatever the level.</span>`;
-  $('tuneSave').disabled = pct === saved;
-  $('tuneReset').disabled = pct === 0;
+  $('tuneSave').disabled = !changed;
+  $('tuneReset').disabled = ms === 0;
   const el = state.rows.get(t.target);
   if (el) { fillRow(el, t, state.data.now); drawRow(el); }
 }
@@ -1189,18 +1202,21 @@ function closeTune() {
   document.body.classList.remove('tuneopen');
   if (el && el._t && state.data) { fillRow(el, el._t, state.data.now); drawRow(el); }
 }
-$('tuneRange').addEventListener('input', () => { if (state.tune) { state.tune.pct = +$('tuneRange').value; syncTune(); } });
-$('tuneReset').addEventListener('click', () => { if (state.tune) { state.tune.pct = 0; $('tuneRange').value = 0; syncTune(); } });
+$('tuneRange').addEventListener('input', () => { if (state.tune) setTuneMs($('tuneRange').value); });
+$('tuneMs').addEventListener('input', () => { if (state.tune && $('tuneMs').value !== '') setTuneMs($('tuneMs').value); });
+$('tuneMs').addEventListener('change', () => { if (state.tune) { $('tuneMs').value = state.tune.ms; } });
+$('tuneMs').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('tuneSave').disabled) $('tuneSave').click(); });
+$('tuneReset').addEventListener('click', () => { if (state.tune) setTuneMs(0); });
 $('tuneCancel').addEventListener('click', closeTune);
 $('tuneSave').addEventListener('click', async () => {
   const t = tuneTarget(); if (!t) return;
-  const pct = state.tune.pct;
+  const ms = state.tune.ms;
   $('tuneSave').disabled = true;
   try {
-    await api('/api/targets/' + encodeURIComponent(t.target) + '/headroom', { method: 'PUT', body: JSON.stringify({ headroom_pct: pct }) });
-    t.headroom_pct = pct; t.threshold = levelAt(t, pct);   // show it now; the next refresh brings the server's view
+    await api('/api/targets/' + encodeURIComponent(t.target) + '/headroom', { method: 'PUT', body: JSON.stringify({ headroom_ms: ms }) });
+    t.headroom_ms = ms; t.threshold = levelAt(t, ms);   // show it now; the next refresh brings the server's view
     closeTune();
-    toast(pct ? `Saved: ${t.label || t.target} alerts above ${fmtMs(t.threshold)} ms (+${pct} %)` : `Saved: ${t.label || t.target} is back on its learned level`);
+    toast(ms ? `Saved: ${t.label || t.target} alerts above ${fmtMs(t.threshold)} ms (learned + ${ms} ms)` : `Saved: ${t.label || t.target} is back on its learned level`);
     refresh(true);
   } catch (err) { toast(err.message); $('tuneSave').disabled = false; }
 });
