@@ -12,11 +12,12 @@ import (
 )
 
 type targetInfo struct {
-	Target  string  `json:"target"`
-	Label   string  `json:"label"`
-	Group   string  `json:"group"`
-	AlertMs float64 `json:"alert_ms"`
-	Servers bool    `json:"server_metrics"`
+	Target   string  `json:"target"`
+	Label    string  `json:"label"`
+	Group    string  `json:"group"`
+	AlertMs  float64 `json:"alert_ms"`
+	Servers  bool    `json:"server_metrics"`
+	Headroom float64 `json:"headroom_pct"`
 }
 
 func targetInfos() []targetInfo {
@@ -25,7 +26,7 @@ func targetInfos() []targetInfo {
 	out := make([]targetInfo, 0, len(cfg.Targets))
 	for _, t := range cfg.Targets {
 		m := cfg.TargetMeta[t]
-		out = append(out, targetInfo{t, m.Label, m.Group, m.AlertMs, m.Servers})
+		out = append(out, targetInfo{Target: t, Label: m.Label, Group: m.Group, AlertMs: m.AlertMs, Servers: m.Servers, Headroom: m.Headroom})
 	}
 	return out
 }
@@ -44,7 +45,16 @@ func cleanMeta(m TargetMeta) TargetMeta {
 		m.AlertMs = 0
 	}
 	m.AlertMs = math.Min(m.AlertMs, 60000)
+	m.Headroom = cleanHeadroom(m.Headroom)
 	return m
+}
+
+// cleanHeadroom: 0-300 %, whole steps of 5 (what the slider offers)
+func cleanHeadroom(h float64) float64 {
+	if math.IsNaN(h) || h < 0 {
+		return 0
+	}
+	return math.Min(maxHeadroom, math.Round(h/5)*5)
 }
 
 // addTargets adds hosts (already validated) with optional metadata; existing hosts get the metadata updated
@@ -90,15 +100,26 @@ func addTargets(items []targetInfo) []string {
 	return added
 }
 
+// setMonitorAlert applies a target's alert settings (alert_ms, headroom) to its running monitor; when they
+// changed, the last 10 minutes are re-judged at once (and the board's cached answer dropped).
 func setMonitorAlert(t string) {
-	a := targetMeta(t).AlertMs
+	meta := targetMeta(t)
 	monitorsMu.Lock()
 	m := monitors[t]
 	monitorsMu.Unlock()
-	if m != nil {
-		m.mu.Lock()
-		m.alertMs = a
-		m.mu.Unlock()
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	changed := m.alertMs != meta.AlertMs || m.headroom != meta.Headroom
+	if changed {
+		m.alertMs, m.headroom = meta.AlertMs, meta.Headroom
+		m.updateBaseline()
+		m.reassess()
+	}
+	m.mu.Unlock()
+	if changed {
+		clearBoardCache()
 	}
 }
 
@@ -176,7 +197,7 @@ func targetRoutes(mux *http.ServeMux) {
 		}
 		items := make([]targetInfo, len(hosts))
 		for i, h := range hosts {
-			items[i] = targetInfo{h, body.Label, body.Group, body.AlertMs, false}
+			items[i] = targetInfo{Target: h, Label: body.Label, Group: body.Group, AlertMs: body.AlertMs}
 		}
 		addTargets(items)
 		auditf(r, "added %s", strings.Join(hosts, ", "))
@@ -204,19 +225,29 @@ func targetRoutes(mux *http.ServeMux) {
 	})
 
 	// PUT /api/targets/{t} {"label": "...", "group": "...", "alert_ms": 0} -> replaces the metadata
+	// (headroom_pct is kept unless the body has it: the edit table doesn't show the slider's setting)
 	mux.HandleFunc("PUT /api/targets/{t}", func(w http.ResponseWriter, r *http.Request) {
 		t := r.PathValue("t")
-		var m TargetMeta
-		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+		var body struct {
+			TargetMeta
+			Headroom *float64 `json:"headroom_pct"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			badRequest(w, "invalid JSON")
 			return
 		}
-		m = cleanMeta(m)
+		m := body.TargetMeta
 		cfgMu.Lock()
 		known := false
 		for _, x := range cfg.Targets {
 			known = known || x == t
 		}
+		if body.Headroom != nil {
+			m.Headroom = *body.Headroom
+		} else {
+			m.Headroom = cfg.TargetMeta[t].Headroom
+		}
+		m = cleanMeta(m)
 		if known {
 			if m == (TargetMeta{}) {
 				delete(cfg.TargetMeta, t)
@@ -232,8 +263,45 @@ func targetRoutes(mux *http.ServeMux) {
 			return
 		}
 		setMonitorAlert(t)
-		auditf(r, "edited %s: label=%q group=%q alert_ms=%g", t, m.Label, m.Group, m.AlertMs)
+		auditf(r, "edited %s: label=%q group=%q alert_ms=%g headroom=%g%%", t, m.Label, m.Group, m.AlertMs, m.Headroom)
 		writeJSON(w, map[string]any{"ok": true})
+	})
+
+	// PUT /api/targets/{t}/headroom {"headroom_pct": 40} -> only the slider's setting
+	mux.HandleFunc("PUT /api/targets/{t}/headroom", func(w http.ResponseWriter, r *http.Request) {
+		t := r.PathValue("t")
+		var body struct {
+			Headroom *float64 `json:"headroom_pct"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Headroom == nil {
+			badRequest(w, "send {\"headroom_pct\": 0-300}")
+			return
+		}
+		h := cleanHeadroom(*body.Headroom)
+		cfgMu.Lock()
+		known := false
+		for _, x := range cfg.Targets {
+			known = known || x == t
+		}
+		if known {
+			m := cfg.TargetMeta[t]
+			m.Headroom = h
+			if m == (TargetMeta{}) {
+				delete(cfg.TargetMeta, t)
+			} else {
+				cfg.TargetMeta[t] = m
+			}
+			saveConfig()
+		}
+		cfgMu.Unlock()
+		if !known {
+			w.WriteHeader(404)
+			writeJSON(w, map[string]string{"error": "unknown target"})
+			return
+		}
+		setMonitorAlert(t)
+		auditf(r, "set %s alert headroom to +%g%%", t, h)
+		writeJSON(w, map[string]any{"ok": true, "headroom_pct": h})
 	})
 
 	// POST /api/targets/order {"targets": [...]} -> new order; unknown names ignored, missing ones kept at the end

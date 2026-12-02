@@ -31,7 +31,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var version = "1.8.5"
+var version = "1.9.0"
 
 // ---------------------------------------------------------------------------- config
 
@@ -88,7 +88,12 @@ type TargetMeta struct {
 	Group   string  `json:"group"`
 	AlertMs float64 `json:"alert_ms"`                 // >0: any reply at or above this many ms counts as a deviation
 	Servers bool    `json:"server_metrics,omitempty"` // a Windows server: also collect its CPU / disk / processes and event logs
+	// Headroom raises this target's alert level above its learned one by this many percent (0-300), for a link
+	// that is a little slower in office hours and shouldn't alert for it. Set with the slider on the board.
+	Headroom float64 `json:"headroom_pct,omitempty"`
 }
+
+const maxHeadroom = 300
 
 func defaultConfig() Config {
 	return Config{
@@ -506,6 +511,8 @@ type Monitor struct {
 	event        *Event
 	normalStreak int
 	alertMs      float64        // per-target hard threshold from TargetMeta (0 = off)
+	headroom     float64        // per-target % above the learned alert level, from TargetMeta
+	rawThreshold *float64       // the alert level before headroom and caps (the slider's 0 %)
 	learned      *learnedNormal // this target's normal learned from its history (normal.go); nil until enough data
 	al           alertState     // Down / Alert / flapping tracking for the board (alert.go)
 }
@@ -516,7 +523,8 @@ var (
 )
 
 func newMonitor(t string) *Monitor {
-	m := &Monitor{target: t, stop: make(chan struct{}), alertMs: targetMeta(t).AlertMs}
+	meta := targetMeta(t)
+	m := &Monitor{target: t, stop: make(chan struct{}), alertMs: meta.AlertMs, headroom: meta.Headroom}
 	now := float64(time.Now().Unix())
 	Scan(t, now-6*3600, now+1, func(s Sample) {
 		m.recent = append(m.recent, s)
@@ -544,15 +552,11 @@ func newMonitor(t string) *Monitor {
 // come from the learned normal; before that from the median of the last baseline_window replies.
 func (m *Monitor) updateBaseline() {
 	if l := m.learned; l != nil {
-		th := l.Upper
-		if cfg.HighMs > 0 {
-			th = math.Min(th, cfg.HighMs)
-		}
-		m.baseline, m.threshold = fptr(l.Median), fptr(th)
+		m.baseline, m.threshold = fptr(l.Median), m.alertLevel(l.Upper)
 		return
 	}
 	if len(m.base) < cfg.BaselineMinSamples {
-		m.baseline, m.threshold = nil, nil
+		m.baseline, m.threshold, m.rawThreshold = nil, nil, nil
 		return
 	}
 	c := append([]float64(nil), m.base...)
@@ -561,11 +565,29 @@ func (m *Monitor) updateBaseline() {
 	if len(c)%2 == 0 {
 		med = (c[len(c)/2-1] + c[len(c)/2]) / 2
 	}
-	th := math.Max(med*cfg.DeviationFactor, med+cfg.DeviationMinDeltaMs)
+	m.baseline, m.threshold = fptr(med), m.alertLevel(math.Max(med*cfg.DeviationFactor, med+cfg.DeviationMinDeltaMs))
+}
+
+// alertLevel: the learned (or interim) level raised by the target's headroom, capped by high_ms.
+func (m *Monitor) alertLevel(raw float64) *float64 {
+	m.rawThreshold = fptr(raw)
+	th := raw * (1 + m.headroom/100)
 	if cfg.HighMs > 0 {
 		th = math.Min(th, cfg.HighMs)
 	}
-	m.baseline, m.threshold = fptr(med), fptr(th)
+	return fptr(th)
+}
+
+// reassess re-judges the last 10 minutes against the current alert level, so moving the slider up clears an
+// alert that only the old level caused (and the flapping count) at once. The history files keep the old flags.
+// Call with m.mu held.
+func (m *Monitor) reassess() {
+	for i := range m.recent {
+		if !m.recent[i].timeout() {
+			m.recent[i].Dev = m.isDeviation(m.recent[i].RTT)
+		}
+	}
+	m.replayAlerts()
 }
 
 func (m *Monitor) isDeviation(rtt float64) bool {

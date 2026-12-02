@@ -35,17 +35,20 @@ type boardStats struct {
 
 type boardRow struct {
 	targetInfo
-	Order     int            `json:"order"`
-	Status    string         `json:"status"`
-	Reason    string         `json:"reason,omitempty"`
-	Since     *float64       `json:"since,omitempty"` // start of the current problem
-	LastRTT   *float64       `json:"last_rtt"`
-	LastTS    *float64       `json:"last_ts"`
-	Baseline  *float64       `json:"baseline"`
-	Threshold *float64       `json:"threshold"` // out of normal above this (learned upper, or alert_ms if lower)
-	Normal    *learnedNormal `json:"normal"`    // learned from history; null while still learning
-	Loss5m    float64        `json:"loss_5m"`
-	Stats     boardStats     `json:"stats"`
+	Order     int      `json:"order"`
+	Status    string   `json:"status"`
+	Reason    string   `json:"reason,omitempty"`
+	Since     *float64 `json:"since,omitempty"` // start of the current problem
+	LastRTT   *float64 `json:"last_rtt"`
+	LastTS    *float64 `json:"last_ts"`
+	Baseline  *float64 `json:"baseline"`
+	Threshold *float64 `json:"threshold"` // out of normal above this (learned upper + headroom, or alert_ms if lower)
+	// for the headroom slider: the alert level at 0 % headroom, and the most it can be (high_ms / alert_ms)
+	ThresholdLearned *float64       `json:"threshold_learned"`
+	ThresholdCap     *float64       `json:"threshold_cap,omitempty"`
+	Normal           *learnedNormal `json:"normal"` // learned from history; null while still learning
+	Loss5m           float64        `json:"loss_5m"`
+	Stats            boardStats     `json:"stats"`
 	// points: [bucket start ts, min, avg, max, pings, timeouts, deviating]; min/avg/max are null when every
 	// ping in the bucket timed out
 	Points []point `json:"points"`
@@ -210,6 +213,13 @@ var (
 
 const boardCacheMax = 6
 
+// clearBoardCache: after a change of alert settings the next board shows it at once
+func clearBoardCache() {
+	boardCacheMu.Lock()
+	clear(boardCache)
+	boardCacheMu.Unlock()
+}
+
 type boardCached struct {
 	at   time.Time
 	data []byte
@@ -254,8 +264,12 @@ func boardAPI(span float64, width int) []byte {
 					row.LastRTT, row.LastTS = rttPtr(m.recent[n-1].RTT), fptr(m.recent[n-1].TS)
 				}
 				row.Baseline, row.Threshold, row.Normal = m.baseline, m.threshold, m.learned
+				row.ThresholdLearned = m.rawThreshold
 				if m.alertMs > 0 && (row.Threshold == nil || m.alertMs < *row.Threshold) {
 					row.Threshold = fptr(m.alertMs)
+				}
+				if c := math.Min(nz(cfg.HighMs), nz(m.alertMs)); !math.IsInf(c, 1) {
+					row.ThresholdCap = fptr(c)
 				}
 				m.mu.Unlock()
 			}
@@ -301,4 +315,12 @@ func boardRoutes(mux *http.ServeMux) {
 		w.Header().Set("X-LagSleuth-Time", strconv.FormatFloat(float64(time.Now().UnixMilli())/1000, 'f', 3, 64))
 		w.Write(boardAPI(span, width))
 	})
+}
+
+// nz: a setting where 0 means "off" as +Inf, for taking the lowest of several limits
+func nz(v float64) float64 {
+	if v <= 0 {
+		return math.Inf(1)
+	}
+	return v
 }

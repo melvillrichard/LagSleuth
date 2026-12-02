@@ -193,7 +193,7 @@ func TestParseImport(t *testing.T) {
 	if len(items) != 3 || len(bad) != 1 {
 		t.Fatalf("items %+v bad %v", items, bad)
 	}
-	if items[0] != (targetInfo{"8.8.8.8", "Google DNS", "Internet", 0, false}) || items[1] != (targetInfo{"10.0.0.1", "Core", "DC", 40, false}) {
+	if items[0] != (targetInfo{Target: "8.8.8.8", Label: "Google DNS", Group: "Internet"}) || items[1] != (targetInfo{Target: "10.0.0.1", Label: "Core", Group: "DC", AlertMs: 40}) {
 		t.Errorf("parsed %+v", items)
 	}
 }
@@ -550,5 +550,38 @@ func TestConfigUpgradeLossTrigger(t *testing.T) {
 	loadConfig()
 	if cfg.BoardLossPct != 7 {
 		t.Errorf("own loss trigger lost: %v", cfg.BoardLossPct)
+	}
+}
+
+// Headroom raises the alert level above the learned one, and re-judging the last minutes clears an alert that
+// only the old level caused.
+func TestHeadroom(t *testing.T) {
+	cfg = defaultConfig()
+	now := float64(time.Now().Unix())
+	m := &Monitor{learned: &learnedNormal{Median: 20, P95: 22, Upper: 33}}
+	m.updateBaseline()
+	if *m.threshold != 33 || *m.rawThreshold != 33 {
+		t.Fatalf("no headroom: threshold %v raw %v, want 33", *m.threshold, *m.rawThreshold)
+	}
+	// 2 minutes at 40 ms: out of normal at 33 ms
+	for i := 0; i < 120; i++ {
+		rtt := 40.0
+		m.recent = append(m.recent, Sample{TS: now - float64(119-i), RTT: rtt, Dev: m.isDeviation(rtt)})
+	}
+	m.replayAlerts()
+	if st, _, _ := m.al.state(now, currentAlertRules()); st != stAlert {
+		t.Fatalf("before: status %s, want alert", st)
+	}
+	m.headroom = 50 // 33 ms + 50 % = 49.5 ms
+	m.updateBaseline()
+	m.reassess()
+	if *m.threshold != 49.5 || *m.rawThreshold != 33 {
+		t.Fatalf("+50%%: threshold %v raw %v, want 49.5 / 33", *m.threshold, *m.rawThreshold)
+	}
+	if st, _, _ := m.al.state(now, currentAlertRules()); st != "" {
+		t.Fatalf("after +50%%: status %q, want none", st)
+	}
+	if cleanHeadroom(1000) != maxHeadroom || cleanHeadroom(-5) != 0 || cleanHeadroom(42) != 40 || cleanHeadroom(math.NaN()) != 0 {
+		t.Fatal("cleanHeadroom limits")
 	}
 }
